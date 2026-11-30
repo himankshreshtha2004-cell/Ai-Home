@@ -1634,9 +1634,9 @@ export function createViewer(host, hooks = {}) {
       let vis = h.object, hidden = false; while (vis) { if (!vis.visible) { hidden = true; break; } vis = vis.parent; } if (hidden) continue;
       let o = h.object;
       while (o) { if (o.userData.fid) return { kind: 'item', id: o.userData.fid }; if (o.userData.oid) return { kind: 'opening', id: o.userData.oid }; o = o.parent; }
-      if (h.object.userData.room) return { kind: 'room', id: h.object.userData.room };
-      if (h.object.userData.sides) { const mi = h.face?.materialIndex; const k = mi === 4 ? h.object.userData.sides[0] : mi === 5 ? h.object.userData.sides[1] : null; if (k && k !== 'out') return { kind: 'room', id: k }; if (k === 'out') return { kind: 'exterior' }; }
-      if (ceilRoot.visible && focus) return { kind: 'room', id: focus };
+      if (h.object.userData.room) return { kind: 'room', id: h.object.userData.room, part: 'floor' };
+      if (h.object.userData.sides) { const mi = h.face?.materialIndex; const k = mi === 4 ? h.object.userData.sides[0] : mi === 5 ? h.object.userData.sides[1] : null; if (k && k !== 'out') return { kind: 'room', id: k, part: 'wall' }; if (k === 'out') return { kind: 'exterior' }; }
+      if (ceilRoot.visible && focus) return { kind: 'room', id: focus, part: 'ceiling' };
     }
     return null;
   }

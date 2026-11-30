@@ -33,8 +33,30 @@ function normalise(p) {
   return out;
 }
 let P = newProject(), roomsInfo = { rooms: [] }, dirty = false;
+// On the design screen every change is recorded for Undo automatically: the state before the change
+// goes onto the history. Quick repeats of the same kind of change (a slider drag) count as one step.
+let lastSnap = null, lastWhat = '', lastAt = 0;
+function recordDesign(what) {
+  const now = snapshotPlan();
+  if (what !== 'undo' && lastSnap && lastSnap !== now) {
+    const t = performance.now();
+    if (!(what === lastWhat && t - lastAt < 600)) { hist.push(lastSnap); if (hist.length > 80) hist.shift(); fut = []; }
+    lastWhat = what; lastAt = t;
+  }
+  lastSnap = now;
+}
+function syncUndo() {
+  for (const id of ['#undoBtn', '#dUndo']) $(id).disabled = !hist.length;
+  for (const id of ['#redoBtn', '#dRedo']) $(id).disabled = !fut.length;
+}
+function setDirty(on) {
+  dirty = on; $('#saveBtn').classList.toggle('dirty', on);
+  $('#saveBtn').setAttribute('aria-label', on ? 'Save (unsaved changes)' : 'Save');
+}
 function changed(what) {
-  dirty = true; $('#saveState').textContent = 'Unsaved';
+  setDirty(true); $('#saveState').textContent = 'Unsaved';
+  if (current === 'design') recordDesign(what);
+  syncUndo();
   if (what !== 'furniture' && what !== 'finish') roomsInfo = computeRooms(P);
   updateFixStats();
   if (current === 'design') refreshDesign(what);
@@ -56,7 +78,9 @@ function show(name) {
 }
 $$('.steps button').forEach(b => b.onclick = () => !b.disabled && show(b.dataset.go));
 $('#goHome').onclick = () => show('home');
-$('#projName').oninput = e => { P.name = e.target.value.slice(0, 80); changed('finish'); };
+function setName(v, from) { P.name = v.slice(0, 80); for (const id of ['#projName', '#projName2']) if ($(id) !== from) $(id).value = P.name; changed('name'); }
+$('#projName').oninput = e => setName(e.target.value, e.target);
+$('#projName2').oninput = e => setName(e.target.value, e.target);
 
 // ---------------- upload + detection ----------------
 const fileIn = $('#fileIn'), drop = $('#drop');
@@ -85,8 +109,8 @@ async function startFromFile(blob, isSample = false) {
   if (dirty && P.walls.length && !(await confirmBox('Start a new home? Unsaved changes to “' + P.name + '” will be lost.'))) return;
   let img;
   try { img = await loadImage(blob); } catch { toast('That image could not be opened.'); return; }
-  P = newProject(); hist = []; fut = []; sel = null; dirty = true;
-  $('#projName').value = P.name;
+  P = newProject(); hist = []; fut = []; sel = null; setDirty(true); hintClosed = false; syncUndo();
+  $('#projName').value = $('#projName2').value = P.name;
   show('fix'); busy('Finding walls, doors and windows…');
   await new Promise(r => setTimeout(r, 30));
   // detection canvas (max 1600 px), underlay (max 1100 px)
@@ -114,7 +138,7 @@ async function startFromFile(blob, isSample = false) {
     messy = cover < 0.55 || rs.length < 2;
   }
   if (isSample) {
-    P.name = 'Sample 2BHK'; $('#projName').value = P.name;
+    P.name = 'Sample 2BHK'; $('#projName').value = $('#projName2').value = P.name;
     const L = [['Bedroom 1', 265, 272], ['Living / Dining', 580, 454], ['Kitchen', 860, 230], ['Bedroom 2', 860, 671], ['Toilet', 195, 706], ['Pooja', 370, 545]];
     P.labels = L.map(([name, x, y]) => ({ id: uid(), name, x: x * k / ppm, y: y * k / ppm }));
   }
@@ -123,6 +147,7 @@ async function startFromFile(blob, isSample = false) {
   sizeCanvas(); fit(); draw(); updateFixStats();
   if (!P.walls.length) setHint('No walls were found automatically. Try “Read the plan with Claude”, or draw walls with the Wall tool.');
   else setHint(`Found ${P.walls.length} walls and ${P.openings.length} doors and windows. Check them against your drawing, then press “Build my 3D home”.`);
+  fit(); draw(); // fit again now the tip is showing, so the plan sits above it
   if (isSample) return;
   if (uploadKind === 'sketch' || P.walls.length < 5 || messy) {
     if (caps.sample) { if (uploadKind !== 'sketch') toast(messy ? 'Some walls were broken or unclear, so Claude is redrawing the plan cleanly from your image.' : 'This looks like a sketch, so Claude will read the sizes written on it.', 4500); runSketch({ canvas: detCanvas }); }
@@ -136,7 +161,7 @@ async function startFromFile(blob, isSample = false) {
 let uploadKind = 'plan';
 $$('.seg [data-kind]').forEach(b => b.onclick = () => {
   uploadKind = b.dataset.kind;
-  $$('.seg [data-kind]').forEach(x => x.setAttribute('aria-checked', String(x === b)));
+  $$('.seg [data-kind]').forEach(x => { x.setAttribute('aria-checked', String(x === b)); x.tabIndex = x === b ? 0 : -1; });
   $('#dropTitle').textContent = uploadKind === 'sketch' ? 'Drop a photo of your sketch' : 'Drop your floor plan here';
   $('#dropSub').textContent = uploadKind === 'sketch' ? 'Take the photo from straight above in good light. Write each room’s size, like 12×10 ft or 3.6×3 m.' : 'JPG, PNG or WebP. For a PDF, take a screenshot of the page.';
 });
@@ -150,8 +175,8 @@ $('#descForm').onsubmit = async e => {
   e.preventDefault(); const t = $('#descIn').value.trim(); if (t.length < 10) { toast('Describe your home in a sentence or two.'); return; }
   if (!caps.sample) { toast(capsReady ? 'Claude is not available in this view.' : 'Still connecting to Claude, try again in a moment.'); return; }
   if (dirty && P.walls.length && !(await confirmBox('Start a new home? Unsaved changes to “' + P.name + '” will be lost.'))) return;
-  P = newProject(); hist = []; fut = []; sel = null; detCanvas = null; lastDet = null; underlay = null; dirty = true; roomsInfo = computeRooms(P);
-  $('#projName').value = P.name; show('fix');
+  P = newProject(); hist = []; fut = []; sel = null; detCanvas = null; lastDet = null; underlay = null; setDirty(true); roomsInfo = computeRooms(P);
+  $('#projName').value = $('#projName2').value = P.name; show('fix');
   runSketch({ text: t.slice(0, 1500) });
 };
 $('#sketchBtn').onclick = () => detCanvas ? runSketch({ canvas: detCanvas }) : toast('Upload a plan image first.');
@@ -335,7 +360,7 @@ function fit() {
   if (P.walls.length) b = bounds(P);
   else if (P.img) b = { x0: P.img.ox || 0, y0: P.img.oy || 0, w: P.img.w / P.img.ppm, h: P.img.h / P.img.ppm };
   else b = { x0: 0, y0: 0, w: 12, h: 9 };
-  const padTop = 70, pad = 30, panelW = r.width, panelH = r.height - padTop - 60;
+  const padTop = 72, pad = 30, panelW = r.width, panelH = r.height - padTop - Math.max(40, hintH() + 20);
   view.s = Math.max(4, Math.min((panelW - pad * 2) / (b.w + 1), panelH / (b.h + 1)));
   view.ox = (panelW - b.w * view.s) / 2 - b.x0 * view.s;
   view.oy = padTop + (panelH - b.h * view.s) / 2 - b.y0 * view.s;
@@ -426,7 +451,8 @@ function draw() {
     for (const p of scalePts) handle(p[0], p[1], '#e0201b');
   }
   if (hover && ['wall', 'scale'].includes(tool)) handle(hover[0], hover[1], '#1c1b19', 4);
-  drawCompass(r.width - 46, r.height - 46);
+  const hb = $('#fixHint').hidden ? 0 : $('#fixHint').getBoundingClientRect();
+  drawCompass(r.width - 46, r.height - 46 - (hb && hb.right > r.right - 92 ? hintH() : 0));
 }
 function poly(pts) { ctx.beginPath(); pts.forEach((p, i) => { const [x, y] = toScreen(...p); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.closePath(); }
 function line(a, b) { ctx.beginPath(); ctx.moveTo(...toScreen(...a)); ctx.lineTo(...toScreen(...b)); ctx.stroke(); }
@@ -466,12 +492,19 @@ function hit(x, y) {
   for (const w of P.walls) { const p = projectOnWall(w, x, y); if (p.k >= -0.02 && p.k <= 1.02 && p.dist < w.t / 2 + tol && p.dist < bd) { bd = p.dist; best = { kind: 'wall', id: w.id }; } }
   return best;
 }
-function snapshotPlan() { return JSON.stringify({ walls: P.walls, openings: P.openings, labels: P.labels, ppm: P.img?.ppm, ox: P.img?.ox, oy: P.img?.oy, furniture: P.furniture, finishes: P.finishes, north: P.north }); }
-function pushHist() { hist.push(snapshotPlan()); if (hist.length > 80) hist.shift(); fut = []; }
-function restore(s) { const o = JSON.parse(s); P.walls = o.walls; P.openings = o.openings; P.labels = o.labels; P.furniture = o.furniture || P.furniture; if (o.finishes) P.finishes = o.finishes; if (o.north != null) P.north = o.north; if (P.img && o.ppm) { P.img.ppm = o.ppm; P.img.ox = o.ox || 0; P.img.oy = o.oy || 0; } sel = null; changed('undo'); renderSel(); draw(); }
-function undo() { if (!hist.length) return; fut.push(snapshotPlan()); restore(hist.pop()); }
-function redo() { if (!fut.length) return; hist.push(snapshotPlan()); restore(fut.pop()); }
+function snapshotPlan() { return JSON.stringify({ walls: P.walls, openings: P.openings, labels: P.labels, ppm: P.img?.ppm, ox: P.img?.ox, oy: P.img?.oy, furniture: P.furniture, finishes: P.finishes, north: P.north, wallH: P.wallH }); }
+function pushHist() { hist.push(snapshotPlan()); if (hist.length > 80) hist.shift(); fut = []; syncUndo(); }
+function restore(s) {
+  const o = JSON.parse(s); P.walls = o.walls; P.openings = o.openings; P.labels = o.labels; P.furniture = o.furniture || P.furniture; if (o.finishes) P.finishes = o.finishes; if (o.north != null) P.north = o.north; if (o.wallH) P.wallH = o.wallH; if (P.img && o.ppm) { P.img.ppm = o.ppm; P.img.ox = o.ox || 0; P.img.oy = o.oy || 0; }
+  sel = null;
+  if (current === 'design') { roomsInfo = computeRooms(P); if (viewer && selD) viewer.select(null); }
+  changed('undo'); renderSel(); draw();
+  if (current === 'design') { renderStyles(); renderVastu(); }
+}
+function undo() { if (!hist.length) return; fut.push(snapshotPlan()); restore(hist.pop()); syncUndo(); }
+function redo() { if (!fut.length) return; hist.push(snapshotPlan()); restore(fut.pop()); syncUndo(); }
 $('#undoBtn').onclick = undo; $('#redoBtn').onclick = redo;
+$('#dUndo').onclick = () => { undo(); toast('Undone.', 1200); }; $('#dRedo').onclick = () => { redo(); toast('Redone.', 1200); };
 
 function setTool(t) {
   tool = t; scalePts = []; preview = null; closePop();
@@ -488,7 +521,10 @@ function setTool(t) {
 }
 $$('#tools [data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
 $('#scaleBtn').onclick = () => setTool('scale');
-function setHint(t) { $('#fixHint').textContent = t || ''; $('#fixHint').hidden = !t; }
+let hintClosed = false;
+function setHint(t) { $('#fixHintTxt').textContent = t || ''; $('#fixHint').hidden = !t || hintClosed; if (current === 'fix') draw(); }
+$('#fixHintX').onclick = () => { hintClosed = true; $('#fixHint').hidden = true; draw(); };
+const hintH = () => $('#fixHint').hidden ? 0 : $('#fixHint').offsetHeight + 12;
 
 const ptrs = new Map(); let pinch = null;
 cv.addEventListener('pointerdown', e => {
@@ -600,13 +636,23 @@ function scalePop(sx, sy) {
   };
   placePop(sx, sy); f.querySelector('input').focus();
 }
+// Pop-up windows use <dialog>: Esc and a click outside close them, focus stays inside while open
+// and goes back to the button that opened them afterwards.
+function openModal(html, label, onClose) {
+  const back = document.activeElement;
+  const m = document.createElement('dialog'); m.className = 'modal'; m.setAttribute('aria-label', label);
+  m.innerHTML = `<div>${html}</div>`; document.body.append(m);
+  m.addEventListener('click', e => { if (e.target === m) m.close(); });
+  m.addEventListener('close', () => { onClose?.(); m.remove(); back?.focus?.(); });
+  m.showModal();
+  return m;
+}
 function confirmBox(msg) {
   return new Promise(res => {
-    const m = document.createElement('div'); m.className = 'modal';
-    m.innerHTML = `<div role="dialog" aria-modal="true"><p></p><div class="row"><button class="btn primary" data-y>Continue</button><button class="btn" data-n>Cancel</button></div></div>`;
-    m.querySelector('p').textContent = msg; document.body.append(m);
-    const done = v => { m.remove(); res(v); };
-    m.querySelector('[data-y]').onclick = () => done(true); m.querySelector('[data-n]').onclick = () => done(false);
+    let v = false;
+    const m = openModal(`<p></p><div class="row"><button class="btn primary" data-y>Continue</button><button class="btn" data-n>Cancel</button></div>`, 'Please confirm', () => res(v));
+    m.querySelector('p').textContent = msg;
+    m.querySelector('[data-y]').onclick = () => { v = true; m.close(); }; m.querySelector('[data-n]').onclick = () => m.close();
     m.querySelector('[data-y]').focus();
   });
 }
@@ -644,7 +690,7 @@ function updateFixStats() {
   $('#scaleNote').textContent = P.walls.length ? `The house measures about ${b.w.toFixed(1)} × ${b.h.toFixed(1)} m (${(b.w * 3.2808).toFixed(0)} × ${(b.h * 3.2808).toFixed(0)} ft). If that's wrong, set the scale.` : 'Draw or detect walls first.';
 }
 window.addEventListener('keydown', e => {
-  if (current !== 'fix' || e.target.closest('input,textarea,select')) return;
+  if (current !== 'fix' || e.target.closest('input,textarea,select') || document.querySelector('dialog[open]')) return;
   const k = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); redo(); return; }
@@ -684,7 +730,7 @@ function roomType(name = '') {
 function ensureViewer() {
   if (viewer) return viewer;
   viewer = createViewer($('#viewHost'), {
-    onSelect: s => { selD = s; viewer?.setMoveMode(false); $('#selMove')?.setAttribute('aria-pressed', 'false'); renderInspector(); },
+    onSelect: s => { selD = s; if (s) { showTab('furnish'); hideViewHint(); } viewer?.setMoveMode(false); $('#selMove')?.setAttribute('aria-pressed', 'false'); renderInspector(); },
     onGrab: on => { if (on) toast('Moving. Let go to place it.', 1500); },
     onChange: what => { changed(what); if (selD?.kind === 'item') renderInspector(); },
     onPlacing: t => { $('#placeBar').hidden = !t; syncBars(); if (t) $('#placeTxt').textContent = `Tap the floor to place: ${CATALOG[t].name}`; $$('.item').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.item === t))); },
@@ -698,7 +744,7 @@ function ensureViewer() {
     onEnterRoom: key => setView('room', key),
     walkStart: () => { const f = mainDoorFrame(); return f ? { x: f.x + f.nx * 1.2, z: f.y + f.ny * 1.2, yaw: Math.atan2(-f.nx, -f.ny) } : null; },
     onRoom: key => { const r = roomsInfo.rooms.find(r => r.key === key); if (r) { showBanner(r.name || 'Unnamed space'); if (!selD || selD.kind === 'room') viewer.select({ kind: 'room', id: key }); renderIdeas(key); } else { showBanner('Outside'); $('#ideas').hidden = true; } },
-    onQuality: on => { $('#hdBtn').setAttribute('aria-pressed', String(on)); toast('Switched to fast mode so it stays smooth. Turn “Realistic light” back on any time.', 4000); },
+    onQuality: on => { $('#hdBtn').setAttribute('aria-pressed', String(on)); toast('Switched to fast mode so it stays smooth. Turn “High-quality lighting” back on under Display.', 4000); },
     onMode: (m, focus, idx, n) => {
       $$('[data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === m)));
       const r = m === 'room' ? roomsInfo.rooms.find(r => r.key === focus) : null;
@@ -707,9 +753,10 @@ function ensureViewer() {
       if (r) { const vi = viewer.viewInfo; $('#rtName').textContent = r.name || 'Unnamed space'; $('#rtSub').textContent = `View ${vi.idx + 1} of ${vi.n}`; if (selD?.kind !== 'room' || selD.id !== r.key) viewer.select({ kind: 'room', id: r.key }); }
       else if (m === 'front') { $('#rtName').textContent = 'Front of the house'; $('#rtSub').textContent = 'Drag to look around'; }
       $('#viewHint').hidden = m !== 'plan' || hintSeen;
+      if (!$('#viewHint').hidden && !hintTimer) hintTimer = setTimeout(hideViewHint, 9000);
       const eyeV = m === 'walk' || m === 'room' || m === 'front';
       $('#miniWrap').hidden = !eyeV; $('#joy').hidden = m !== 'walk' || !matchMedia('(pointer:coarse)').matches;
-      if (m === 'room' && r) renderIdeas(r.key); else if (m !== 'walk') $('#ideas').hidden = true;
+      if (m !== 'walk') $('#ideas').hidden = true;
       $('#designMe').hidden = !(m === 'plan' && !P.furniture.length && !dmDismissed && roomsInfo.rooms.some(x => x.name));
       if (m === 'walk' && !walkTipShown) { walkTipShown = true; toast(matchMedia('(pointer:coarse)').matches ? 'Tap the floor or the map to walk there. Use the joystick to move, drag to look around.' : 'Tap the floor or the map to walk there. W A S D to move, drag to look around.', 5000); }
       renderRoomBar();
@@ -717,7 +764,26 @@ function ensureViewer() {
   });
   return viewer;
 }
-let hintSeen = false, dmDismissed = false, walkTipShown = false;
+let hintSeen = false, dmDismissed = false, walkTipShown = false, hintTimer = 0;
+function hideViewHint() { hintSeen = true; $('#viewHint').hidden = true; }
+$('#viewHintX').onclick = hideViewHint;
+// everything at the bottom of the 3D view lives in one dock; the map and joystick sit just above it
+new ResizeObserver(() => $('#viewHost').style.setProperty('--dock-h', $('#dock').offsetHeight + 'px')).observe($('#dock'));
+new ResizeObserver(() => $('#viewHost').style.setProperty('--tb-h', ($('.vt').offsetHeight + 12) + 'px')).observe($('.vt'));
+// Capture and Display menus
+const MENUS = [[$('#capBtn'), $('#capMenu')], [$('#setBtn'), $('#setMenu')]];
+function closeMenus() { for (const [b, m] of MENUS) { m.hidden = true; b.setAttribute('aria-expanded', 'false'); } }
+for (const [b, m] of MENUS) b.onclick = e => {
+  e.stopPropagation(); const wasOpen = !m.hidden; closeMenus(); if (wasOpen) return;
+  const hr = $('#viewHost').getBoundingClientRect(), br = b.getBoundingClientRect();
+  m.hidden = false; b.setAttribute('aria-expanded', 'true');
+  m.style.left = Math.max(12, Math.min(hr.width - m.offsetWidth - 12, br.left - hr.left)) + 'px'; m.style.top = (br.bottom - hr.top + 6) + 'px';
+  m.querySelector('.mi').focus();
+};
+document.addEventListener('pointerdown', e => { if (!e.target.closest('.menu,#capBtn,#setBtn')) closeMenus(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && MENUS.some(([, m]) => !m.hidden)) { const b = MENUS.find(([, m]) => !m.hidden)[0]; closeMenus(); b.focus(); e.stopImmediatePropagation(); } }, true);
+$('.vt').addEventListener('scroll', closeMenus, { passive: true });
+for (const id of ['#photoBtn', '#ptBtn', '#tourBtn']) $(id).addEventListener('click', closeMenus);
 function mainDoorFrame() {
   const e = entrances()[0]; if (!e) return null;
   const b = bounds(P), dx = b.cx - e.x, dy = b.cy - e.y, w = P.walls.find(w => w.id === e.wall);
@@ -741,8 +807,8 @@ function drawMinimap() {
   for (const w of P.walls) { x.lineWidth = Math.max(1.5, w.t * s); x.beginPath(); x.moveTo(ox + w.x1 * s, oy + w.y1 * s); x.lineTo(ox + w.x2 * s, oy + w.y2 * s); x.stroke(); }
   x.strokeStyle = '#f6f3ee'; x.lineWidth = 2.5;
   for (const o of P.openings) { const w = P.walls.find(w => w.id === o.wall); if (!w || o.type === 'window') continue; const L = wallLen(w), ux = (w.x2 - w.x1) / L, uy = (w.y2 - w.y1) / L, cx = w.x1 + ux * o.pos, cy = w.y1 + uy * o.pos, h = Math.min(o.w, 1) / 2; x.beginPath(); x.moveTo(ox + (cx - ux * h) * s, oy + (cy - uy * h) * s); x.lineTo(ox + (cx + ux * h) * s, oy + (cy + uy * h) * s); x.stroke(); }
-  x.fillStyle = '#4a463f'; x.font = '600 9px Inter, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
-  for (const rm of roomsInfo.rooms) if (rm.name && rm.area * s * s > 900) x.fillText(rm.name.length > 14 ? rm.name.slice(0, 13) + '…' : rm.name, ox + rm.px * s, oy + rm.py * s);
+  x.fillStyle = '#4a463f'; x.font = '600 11px Inter, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  for (const rm of roomsInfo.rooms) if (rm.name && rm.area * s * s > 1300) x.fillText(rm.name.length > 14 ? rm.name.slice(0, 13) + '…' : rm.name, ox + rm.px * s, oy + rm.py * s);
   if (pose.path?.length) { x.strokeStyle = '#b4432a'; x.setLineDash([3, 3]); x.lineWidth = 1.5; x.beginPath(); x.moveTo(ox + pose.x * s, oy + pose.z * s); for (const [px, pz] of pose.path) x.lineTo(ox + px * s, oy + pz * s); x.stroke(); x.setLineDash([]); }
   const px = ox + pose.x * s, py = oy + pose.z * s, fx = -Math.sin(pose.yaw), fz = -Math.cos(pose.yaw), a = Math.atan2(fz, fx);
   const g = x.createRadialGradient(px, py, 0, px, py, 26); g.addColorStop(0, 'rgba(180,67,42,.45)'); g.addColorStop(1, 'rgba(180,67,42,0)');
@@ -775,7 +841,7 @@ function suggestionsFor(r) {
   const t = roomType(r.name), have = new Set(P.furniture.filter(f => roomKeyAt(f.x, f.z)?.key === r.key).map(f => f.type)), out = [];
   const need = { living: ['sofa', 'tv_unit', 'coffee_table', 'rug', 'fan', 'plant', 'ac'], bedroom: ['bed', 'wardrobe', 'side_table', 'fan', 'ac'], kids: ['bed', 'study_desk', 'wardrobe', 'fan'], kitchen: ['kitchen', 'fridge'], dining: ['dining', 'fan'], bath: ['wc', 'basin', 'shower'], pooja: ['pooja'], study: ['study_desk', 'bookshelf', 'fan'], balcony: ['plant', 'jhula'], utility: ['washer'], other: [] }[t] || [];
   const opts = { bed: { size: t === 'kids' ? 'single' : /master/i.test(r.name) ? 'king' : 'queen' } };
-  for (const it of need) if (!have.has(it)) out.push({ label: '+ ' + CATALOG[it].name, act: () => { const f = placeIn(r, it, opts[it] || {}, ANCH[it] || 'center', EXACT.has(it)); if (f) { viewer.refreshFurniture(); changed('furniture'); } } });
+  for (const it of need) if (!have.has(it)) out.push({ type: it, label: '+ ' + CATALOG[it].name, act: () => { const f = placeIn(r, it, opts[it] || {}, ANCH[it] || 'center', EXACT.has(it)); if (f) { viewer.refreshFurniture(); changed('furniture'); } } });
   const wins = windowsOfRoom(r.key).filter(o => !o.curtain || o.curtain === 'none');
   if (wins.length && !['bath', 'kitchen', 'utility'].includes(t)) out.push({ label: '+ Curtains', act: () => { wins.forEach(o => o.curtain = '#e9dcc6'); rebuild(); changed('opening'); } });
   const f = roomFinish(P, r.key);
@@ -786,7 +852,8 @@ function suggestionsFor(r) {
   return out;
 }
 function renderIdeas(key) {
-  const r = roomsInfo.rooms.find(r => r.key === key), box = $('#ideas'); if (!r || !viewer || !['room', 'walk'].includes(viewer.mode)) { box.hidden = true; return; }
+  // the panel already lists these when you stand in a room, so the strip only shows while walking
+  const r = roomsInfo.rooms.find(r => r.key === key), box = $('#ideas'); if (!r || !viewer || viewer.mode !== 'walk') { box.hidden = true; return; }
   const list = suggestionsFor(r).slice(0, 4); box.innerHTML = '';
   if (!list.length) { box.hidden = true; return; }
   const b = document.createElement('b'); b.textContent = 'Ideas for ' + (r.name || 'this space'); box.append(b);
@@ -795,7 +862,6 @@ function renderIdeas(key) {
 }
 // ----- design everything -----
 function designAll(style) {
-  pushHist();
   for (const r of roomsInfo.rooms) { if (!r.name) continue; if (!P.furniture.some(f => roomKeyAt(f.x, f.z)?.key === r.key)) furnishRoom(r); }
   applyPreset(style);
   for (const r of roomsInfo.rooms) {
@@ -806,19 +872,21 @@ function designAll(style) {
   for (const o of P.openings) if (o.type === 'window' && (!o.curtain || o.curtain === 'none') && PRESETS[style].curtain !== 'none') o.curtain = PRESETS[style].curtain;
   roomsInfo = computeRooms(P); rebuild(); viewer.refreshFurniture(); changed('ai'); renderStyles();
   dmDismissed = true; $('#designMe').hidden = true;
-  toast(`${PRESETS[style].name} design ready. Tap anything to change it, or pick a room below to see it inside.`, 4500);
+  toast(`${PRESETS[style].name} design ready. Tap anything to change it, press Undo to go back, or pick a room below to see it inside.`, 4500);
 }
 function designModal() {
-  const m = document.createElement('div'); m.className = 'modal';
-  m.innerHTML = `<div role="dialog" aria-modal="true" aria-label="Pick a style"><h2>Pick a style</h2><p class="muted small">Ghar3D will furnish every room and set walls, floors, ceilings, doors, windows and curtains. Undo with Ctrl+Z on the plan screen, or change anything by tapping it.</p><div class="presets">${Object.entries(PRESETS).map(([k, s]) => `<button class="preset" data-k="${k}"><span class="dots">${s.dots.map(c => `<i style="background:${c}"></i>`).join('')}</span><b>${esc(s.name)}</b><span>${esc(s.desc)}</span></button>`).join('')}</div><button class="btn" data-c>Cancel</button></div>`;
-  document.body.append(m);
-  m.querySelector('[data-c]').onclick = () => m.remove();
-  m.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { m.remove(); designAll(b.dataset.k); });
+  const m = openModal(`<h2>Pick a style</h2><p class="muted small">Ghar3D will furnish every room and set walls, floors, ceilings, doors, windows and curtains. You can change anything by tapping it, or press Undo.</p><label class="chk"><input type="checkbox" id="dmOnly"> Only add furniture, keep my floors, walls and colours</label><div class="presets">${Object.entries(PRESETS).map(([k, s]) => `<button class="preset" data-k="${k}"><span class="dots">${s.dots.map(c => `<i style="background:${c}"></i>`).join('')}</span><b>${esc(s.name)}</b><span>${esc(s.desc)}</span></button>`).join('')}</div><div class="row"><button class="btn primary" data-f hidden>Add furniture to every room</button><button class="btn" data-c>Cancel</button></div>`, 'Pick a style');
+  const only = m.querySelector('#dmOnly'), pres = m.querySelector('.presets'), fb = m.querySelector('[data-f]');
+  only.onchange = () => { pres.hidden = only.checked; fb.hidden = !only.checked; };
+  fb.onclick = () => { m.close(); furnishAll(); dmDismissed = true; $('#designMe').hidden = true; };
+  m.querySelector('[data-c]').onclick = () => m.close();
+  m.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { m.close(); designAll(b.dataset.k); });
+  m.querySelector('[data-k]').focus();
 }
-$('#designAll').onclick = designModal; $('#dmGo').onclick = designModal; $('#dmNo').onclick = () => { dmDismissed = true; $('#designMe').hidden = true; };
+$('#designAll').onclick = designModal; $('#designAll2').onclick = designModal; $('#dmGo').onclick = designModal; $('#dmNo').onclick = () => { dmDismissed = true; $('#designMe').hidden = true; };
 function rebuild() { if (viewer) viewer.build(P, roomsInfo); }
 function enterDesign() {
-  roomsInfo = computeRooms(P);
+  roomsInfo = computeRooms(P); lastSnap = snapshotPlan(); lastWhat = ''; syncUndo();
   requestAnimationFrame(() => { ensureViewer().resize(); viewer.build(P, roomsInfo); setView('plan'); });
   selD = null; renderInspector(); renderCatalog(); renderStyles(); renderBudget(); renderVastu(); renderShare(); renderAIChips();
   $('#hdBtn').setAttribute('aria-pressed', String(ensureViewer().hq));
@@ -864,47 +932,59 @@ function stepRoom(d) {
 }
 $('#rbPrev').onclick = () => stepRoom(-1); $('#rbNext').onclick = () => stepRoom(1);
 $('#eveBtn').onclick = e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', String(on)); viewer?.setEvening(on); };
-$('#hdBtn').onclick = e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', String(on)); viewer?.setHQ(on); toast(on ? 'Realistic lighting on. Turn it off if your phone feels slow.' : 'Realistic lighting off.'); };
+$('#hdBtn').onclick = e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', String(on)); viewer?.setHQ(on); toast(on ? 'High-quality lighting on. Turn it off if your phone feels slow.' : 'High-quality lighting off.'); };
 $('#photoBtn').onclick = () => { if (viewer) showPhoto(viewer.photo(1920, 1080), 'Your photo'); };
 let ptCtl = null;
 $('#ptBtn').onclick = async () => {
   if (!viewer || ptCtl) return;
-  if (viewer.mode === 'plan' || viewer.mode === 'orbit') toast('Tip: realistic photos look best from inside a room. Making one of this view now.', 3500);
+  if (viewer.mode === 'plan' || viewer.mode === 'orbit') toast('Tip: HD renders look best from inside a room. Rendering this view now.', 3500);
   ptCtl = new AbortController(); $('#ptBusy').hidden = false; $('#ptBar').style.width = '0%'; $('#ptTxt').textContent = 'Getting the room ready…';
   try {
     const url = await viewer.pathTrace({ samples: 400, maxMs: 75000, signal: ptCtl.signal, onProgress: (f, n) => { $('#ptBar').style.width = Math.round(f * 100) + '%'; if (n) $('#ptTxt').textContent = `Tracing light… ${n} passes`; } });
-    if (url) showPhoto(url, 'Your realistic photo'); else toast('Stopped before the first pass. Try again and wait a few seconds.');
-  } catch (e) { console.error(e); toast('Realistic photo could not run on this device. Use Photo instead.', 4000); }
+    if (url) showPhoto(url, 'Your HD render'); else toast('Stopped before the first pass. Try again and wait a few seconds.');
+  } catch (e) { console.error(e); toast('HD render could not run on this device. Use Quick snapshot instead.', 4000); }
   finally { $('#ptBusy').hidden = true; ptCtl = null; }
 };
 $('#ptStop').onclick = () => ptCtl?.abort();
 function showPhoto(url, heading) {
-  const m = document.createElement('div'); m.className = 'modal';
-  m.innerHTML = `<div role="dialog" aria-modal="true" aria-label="Photo"><h2>${heading}</h2><img alt="Photo of your home" style="width:100%;border-radius:10px"><div class="row"><button class="btn primary" data-s>Download photo</button><button class="btn" data-c>Close</button></div></div>`;
-  m.querySelector('img').src = url; document.body.append(m);
-  m.querySelector('[data-c]').onclick = () => m.remove();
+  const m = openModal(`<h2>${esc(heading)}</h2><img alt="Photo of your home" style="width:100%;border-radius:10px"><div class="row"><button class="btn primary" data-s>Download photo</button><button class="btn" data-c>Close</button></div>`, heading);
+  m.querySelector('img').src = url;
+  m.querySelector('[data-c]').onclick = () => m.close();
   m.querySelector('[data-s]').onclick = async () => {
-    if (!caps.downloads) { toast('Downloads are not available in this view.'); return; }
-    try { const blob = await (await fetch(url)).blob(); await caps.downloads.save({ filename: `${safeName(P.name)}-${viewer.mode === 'room' ? 'room' : 'plan'}.jpg`, data: blob }); toast('Photo saved.'); }
+    try { const blob = await (await fetch(url)).blob(); await saveFile(`${safeName(P.name)}-${viewer.mode === 'room' ? 'room' : 'plan'}.jpg`, blob); toast('Photo saved.'); }
     catch (e) { if (e?.code !== 'declined') toast('The photo could not be saved here.'); }
   };
-};
+  m.querySelector('[data-s]').focus();
+}
 $('#selRot').onclick = () => rotateItem(); $('#selDel').onclick = () => removeItem();
 $('#selX').onclick = () => viewer?.select(null);
 $('#selMove').onclick = () => { const on = !viewer.moveMode; viewer.setMoveMode(on); $('#selMove').setAttribute('aria-pressed', String(on)); if (on) toast('Drag the item to move it. Tap Move again to look around.'); };
 $('#placeRot').onclick = () => viewer?.rotateGhost(); $('#placeCancel').onclick = () => viewer?.setPlacing(null);
 window.addEventListener('keydown', e => {
-  if (current !== 'design' || e.target.closest('input,textarea,select')) return;
+  if (current !== 'design' || e.target.closest('input,textarea,select') || document.querySelector('dialog[open]')) return;
   const k = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+  if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); redo(); return; }
   if (selD?.kind === 'item' && (k === 'delete' || k === 'backspace')) { removeItem(); e.preventDefault(); }
   if (selD?.kind === 'item' && k === 'r') rotateItem();
   if (k === 'escape') { if (selD) viewer.select(null); else if (viewer?.mode === 'room') setView('plan'); }
   if (k === ']' || k === 'pagedown') stepRoom(1); if (k === '[' || k === 'pageup') stepRoom(-1);
 });
 function showTab(name) {
-  $$('[data-tab]').forEach(x => x.setAttribute('aria-selected', String(x.dataset.tab === name)));
+  $$('[data-tab]').forEach(x => { const on = x.dataset.tab === name; x.setAttribute('aria-selected', String(on)); x.tabIndex = on ? 0 : -1; });
   $$('[data-pane]').forEach(p => p.hidden = p.dataset.pane !== name);
 }
+// arrow keys move between tabs (and between the two upload choices on the home page)
+function arrowNav(list, e, pick) {
+  const keys = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+  if (!(e.key in keys) && e.key !== 'Home' && e.key !== 'End') return;
+  const items = list().filter(t => t.offsetParent); if (!items.length) return;
+  let i = items.indexOf(document.activeElement);
+  i = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (i + keys[e.key] + items.length) % items.length;
+  e.preventDefault(); items[i].focus(); pick(items[i]);
+}
+$('.panel .tabs').addEventListener('keydown', e => arrowNav(() => $$('.tabs [role=tab]'), e, t => t.click()));
+$('.seg').addEventListener('keydown', e => arrowNav(() => $$('.seg [role=radio]'), e, t => t.click()));
 $$('[data-tab]').forEach(b => b.onclick = () => { showTab(b.dataset.tab); b.closest('.panel').scrollTop = 0; });
 
 // ----- generic option controls -----
@@ -953,12 +1033,18 @@ function btn(text, fn, cls = 'btn small') { const b = document.createElement('bu
 // ----- inspector -----
 // on phones the selection / placing bar sits at the bottom, so lift the joystick and map above it
 function syncBars() { document.body.classList.toggle('bar-on', !$('#selBar').hidden || !$('#placeBar').hidden); }
+let inspKey = '', grpState = { key: '', open: new Set() };
 function renderInspector() {
   const box = $('#insp'); box.innerHTML = '';
   $('#selBar').hidden = selD?.kind !== 'item'; syncBars();
-  if (!selD) { box.hidden = true; return; }
+  $('#furnIntro').hidden = !!selD;
+  if (!selD) { box.hidden = true; inspKey = ''; return; }
   box.hidden = false;
-  const h = document.createElement('h3'); const title = document.createElement('span'); const price = document.createElement('span'); price.className = 'price'; h.append(title, price); box.append(h);
+  const key = selD.kind + '|' + (selD.id || '');
+  if (key !== inspKey) { inspKey = key; openSheet(); requestAnimationFrame(() => { box.closest('.panel').scrollTop = 0; }); }
+  const h = document.createElement('h3'); const title = document.createElement('span'); const price = document.createElement('span'); price.className = 'price';
+  const x = document.createElement('button'); x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label', 'Close'); x.onclick = () => viewer.select(null);
+  h.append(title, price, x); box.append(h);
   if (selD.kind === 'item') {
     const f = P.furniture.find(f => f.id === selD.id); if (!f) { selD = null; return renderInspector(); }
     const c = CATALOG[f.type]; const o = itemOpts(f.type, f.o);
@@ -980,33 +1066,49 @@ function renderInspector() {
     const r = roomsInfo.rooms.find(r => r.key === selD.id); if (!r) { selD = null; return renderInspector(); }
     const fin = roomFinish(P, r.key), set = patch => { P.finishes.rooms[r.key] = { ...(P.finishes.rooms[r.key] || {}), ...patch }; rebuild(); changed('finish'); renderInspector(); };
     title.textContent = r.name || 'Unnamed space'; price.textContent = sqft(r.area) + ' sq ft · ' + zoneOf(P, r.px, r.py);
+    // sections fold away; the one for what you clicked (floor, wall or ceiling) opens, and stays as you left it while you edit
+    const gkey = r.key + '|' + (selD.part || '');
+    if (gkey !== grpState.key) grpState = { key: gkey, open: new Set([({ floor: 'floor', wall: 'walls', ceiling: 'ceiling' })[selD.part] || 'add']) };
+    const grp = (id, label, ...els) => {
+      const d = document.createElement('details'); d.className = 'grp'; d.open = grpState.open.has(id);
+      const sm = document.createElement('summary'); sm.textContent = label; const body = document.createElement('div'); body.append(...els); d.append(sm, body);
+      d.addEventListener('toggle', () => { d.open ? grpState.open.add(id) : grpState.open.delete(id); });
+      box.append(d); return d;
+    };
+    if (viewer.mode !== 'room' || viewer.focus !== r.key) box.append(btn('Step inside this room', () => setView('room', r.key), 'btn small primary'));
     const nm = document.createElement('input'); nm.type = 'text'; nm.maxLength = 40; nm.value = r.name; nm.placeholder = 'Name this room'; nm.setAttribute('aria-label', 'Room name');
     nm.onchange = () => { const v = nm.value.trim().slice(0, 40); if (!v) return; const l = P.labels.find(l => l.id === r.key); if (l) l.name = v; else { const id = uid(); P.labels.push({ id, name: v, x: r.px, y: r.py }); if (P.finishes.rooms[r.key]) { P.finishes.rooms[id] = P.finishes.rooms[r.key]; delete P.finishes.rooms[r.key]; } selD = { kind: 'room', id }; } changed('label'); renderInspector(); };
     box.append(optBlock('Room name', nm));
-    box.append(optBlock('Floor', texRow(Object.entries(FLOORS).map(([k, v]) => [k, v.name, texturePreview('floor', k, k === fin.floor ? fin.floorColor : v.colors[0][0])]), fin.floor, v => set({ floor: v, floorColor: FLOORS[v].colors[0][0] }))));
-    box.append(optBlock('Floor colour', texRow(FLOORS[fin.floor].colors.map(([c, n]) => [c, n, texturePreview('floor', fin.floor, c)]), fin.floorColor, v => set({ floorColor: v }))));
-    if (['vitrified', 'marble', 'granite', 'kota'].includes(fin.floor)) box.append(optBlock('Tile size', choiceRow([['0.6', '2×2 ft'], ['1.2', '4×4 ft'], ['0.3', '1×1 ft']], String(fin.tile), v => set({ tile: +v }))));
-    box.append(optBlock('Wall finish', texRow(Object.entries(WALL_FINISHES).map(([k, v]) => [k, v.name, texturePreview('wall', k, fin.wall)]), fin.wallFinish, v => set({ wallFinish: v }))));
-    box.append(optBlock('Wall colour', swatchRow(PAINTS, fin.wall, v => set({ wall: v }))));
-    box.append(optBlock('Ceiling', choiceRow(Object.entries(CEILINGS).map(([k, v]) => [k, v.name]), fin.ceiling, v => set({ ceiling: v }))));
-    box.append(optBlock('Ceiling colour', swatchRow([['#f7f5f1', 'White'], ['#efe3cf', 'Cream'], ['#d9d4cb', 'Light grey'], ['#c9a072', 'Wood tone'], ['#2b2a28', 'Black']], fin.ceilColor, v => set({ ceilColor: v }))));
-    if (viewer.mode === 'plan' || viewer.mode === 'orbit') { const p = document.createElement('p'); p.className = 'muted small'; p.textContent = 'Ceilings show when you step inside the room or walk.'; box.append(p); }
-    const sg = suggestionsFor(r);
-    if (sg.length) { const q = document.createElement('div'); q.className = 'quick'; for (const x of sg) q.append(btn(x.label, () => { x.act(); renderInspector(); renderIdeas(r.key); }, 'chip')); box.insertBefore(optBlock('Suggestions for this room', q), box.children[2]); }
-    if (viewer.mode !== 'room' || viewer.focus !== r.key) box.insertBefore(btn('Step inside this room', () => setView('room', r.key), 'btn small primary'), box.children[1]);
+    // one "Add" list: suggested things first (outlined), then everything else that suits this kind of room
+    const QUICK = { living: ['sofa', 'armchair', 'tv_unit', 'coffee_table', 'rug', 'bookshelf', 'plant', 'floor_lamp', 'jhula', 'fan', 'ac'], dining: ['dining', 'fan', 'plant'], kitchen: ['kitchen', 'fridge', 'washer', 'dining'], bedroom: ['bed', 'wardrobe', 'side_table', 'dresser', 'study_desk', 'tv_unit', 'fan', 'ac'], kids: ['bed', 'study_desk', 'wardrobe', 'bookshelf', 'fan', 'ac'], bath: ['wc', 'basin', 'shower', 'washer'], pooja: ['pooja', 'plant'], study: ['study_desk', 'bookshelf', 'fan', 'ac'], balcony: ['plant', 'jhula'], utility: ['washer', 'shoe_rack'], other: ['plant', 'shoe_rack', 'fan'] };
+    const sg = suggestionsFor(r), sgTypes = new Set(sg.map(x => x.type).filter(Boolean));
+    const qa = document.createElement('div'); qa.className = 'quick';
+    for (const x of sg) qa.append(btn(x.label, () => { x.act(); renderInspector(); renderIdeas(r.key); toast('Added. Tap it to change size or colour.'); }, 'chip sug'));
+    for (const t of QUICK[roomType(r.name)] || QUICK.other) if (!sgTypes.has(t) && CATALOG[t]) qa.append(btn('+ ' + CATALOG[t].name, () => { const f = placeIn(r, t, {}, 'center'); if (f) { viewer.refreshFurniture(); changed('furniture'); viewer.select({ kind: 'item', id: f.id }); toast('Added. Press and hold it to move it, or change it here.'); } }, 'chip'));
+    const qn = document.createElement('p'); qn.className = 'muted small'; qn.textContent = sg.length ? 'Outlined ones are suggested for this room.' : 'Pick anything to add it.';
+    grp('add', 'Add to this room', qa, qn);
     const inRoom = P.furniture.filter(f => roomKeyAt(f.x, f.z)?.key === r.key);
     const il = document.createElement('div'); il.className = 'quick';
     for (const f of inRoom) { const c = CATALOG[f.type]; il.append(btn(c.label ? c.label(itemOpts(f.type, f.o)) : c.name, () => viewer.select({ kind: 'item', id: f.id }), 'chip')); }
     if (!inRoom.length) { const p = document.createElement('span'); p.className = 'muted small'; p.textContent = 'Nothing here yet.'; il.append(p); }
-    box.append(optBlock('In this room — tap to change', il));
-    const QUICK = { living: ['sofa', 'armchair', 'tv_unit', 'coffee_table', 'rug', 'bookshelf', 'plant', 'floor_lamp', 'jhula', 'fan', 'ac'], dining: ['dining', 'fan', 'plant'], kitchen: ['kitchen', 'fridge', 'washer', 'dining'], bedroom: ['bed', 'wardrobe', 'side_table', 'dresser', 'study_desk', 'tv_unit', 'fan', 'ac'], kids: ['bed', 'study_desk', 'wardrobe', 'bookshelf', 'fan', 'ac'], bath: ['wc', 'basin', 'shower', 'washer'], pooja: ['pooja', 'plant'], study: ['study_desk', 'bookshelf', 'fan', 'ac'], balcony: ['plant', 'jhula'], utility: ['washer', 'shoe_rack'], other: ['plant', 'shoe_rack', 'fan'] };
-    const qa = document.createElement('div'); qa.className = 'quick';
-    for (const t of QUICK[roomType(r.name)] || QUICK.other) qa.append(btn('+ ' + CATALOG[t].name, () => { const f = placeIn(r, t, {}, 'center'); if (f) { viewer.refreshFurniture(); changed('furniture'); viewer.select({ kind: 'item', id: f.id }); toast('Added. Drag it to move, or change it in the panel.'); } }, 'chip'));
-    box.append(optBlock('Add to this room', qa));
-    const row = document.createElement('div'); row.className = 'row';
-    row.append(btn('Use this floor everywhere', () => { for (const x of roomsInfo.rooms) P.finishes.rooms[x.key] = { ...(P.finishes.rooms[x.key] || {}), floor: fin.floor, floorColor: fin.floorColor, tile: fin.tile }; rebuild(); changed('finish'); toast('Floor applied to every room.'); }),
-      btn('Use these walls everywhere', () => { for (const x of roomsInfo.rooms) P.finishes.rooms[x.key] = { ...(P.finishes.rooms[x.key] || {}), wall: fin.wall, wallFinish: fin.wallFinish }; rebuild(); changed('finish'); toast('Walls applied to every room.'); }));
-    box.append(row);
+    grp('items', `In this room (${inRoom.length}) — tap to change`, il);
+    const floorEls = [
+      optBlock('Floor', texRow(Object.entries(FLOORS).map(([k, v]) => [k, v.name, texturePreview('floor', k, k === fin.floor ? fin.floorColor : v.colors[0][0])]), fin.floor, v => set({ floor: v, floorColor: FLOORS[v].colors[0][0] }))),
+      optBlock('Floor colour', texRow(FLOORS[fin.floor].colors.map(([c, n]) => [c, n, texturePreview('floor', fin.floor, c)]), fin.floorColor, v => set({ floorColor: v }))),
+    ];
+    if (['vitrified', 'marble', 'granite', 'kota'].includes(fin.floor)) floorEls.push(optBlock('Tile size', choiceRow([['0.6', '2×2 ft'], ['1.2', '4×4 ft'], ['0.3', '1×1 ft']], String(fin.tile), v => set({ tile: +v }))));
+    floorEls.push(btn('Use this floor in every room', () => { for (const x of roomsInfo.rooms) P.finishes.rooms[x.key] = { ...(P.finishes.rooms[x.key] || {}), floor: fin.floor, floorColor: fin.floorColor, tile: fin.tile }; rebuild(); changed('finish'); toast('Floor applied to every room. Press Undo to go back.'); }));
+    grp('floor', 'Floor', ...floorEls);
+    grp('walls', 'Walls',
+      optBlock('Wall finish', texRow(Object.entries(WALL_FINISHES).map(([k, v]) => [k, v.name, texturePreview('wall', k, fin.wall)]), fin.wallFinish, v => set({ wallFinish: v }))),
+      optBlock('Wall colour', swatchRow(PAINTS, fin.wall, v => set({ wall: v }))),
+      btn('Use these walls in every room', () => { for (const x of roomsInfo.rooms) P.finishes.rooms[x.key] = { ...(P.finishes.rooms[x.key] || {}), wall: fin.wall, wallFinish: fin.wallFinish }; rebuild(); changed('finish'); toast('Walls applied to every room. Press Undo to go back.'); }));
+    const ceilEls = [
+      optBlock('Ceiling', choiceRow(Object.entries(CEILINGS).map(([k, v]) => [k, v.name]), fin.ceiling, v => set({ ceiling: v }))),
+      optBlock('Ceiling colour', swatchRow([['#f7f5f1', 'White'], ['#efe3cf', 'Cream'], ['#d9d4cb', 'Light grey'], ['#c9a072', 'Wood tone'], ['#2b2a28', 'Black']], fin.ceilColor, v => set({ ceilColor: v }))),
+    ];
+    if (viewer.mode === 'plan' || viewer.mode === 'orbit') { const p = document.createElement('p'); p.className = 'muted small'; p.textContent = 'Ceilings show when you step inside the room or walk.'; ceilEls.push(p); }
+    grp('ceiling', 'Ceiling', ...ceilEls);
   } else if (selD.kind === 'opening') {
     const o = P.openings.find(o => o.id === selD.id); if (!o) { selD = null; return renderInspector(); }
     const H = P.wallH || 3, wl = P.walls.find(w => w.id === o.wall), maxW = wl ? Math.max(0.5, wallLen(wl) - 0.1) : 3;
@@ -1063,8 +1165,6 @@ function renderInspector() {
     title.textContent = 'Outside walls';
     box.append(optBlock('Colour', swatchRow(EXT_PAINTS, P.finishes.exterior, v => { P.finishes.exterior = v; rebuild(); changed('finish'); renderInspector(); })));
   }
-  const close = btn('Close', () => viewer.select(null)); box.append(close);
-  if (matchMedia('(max-width:900px)').matches) box.scrollIntoView({ block: 'start', behavior: 'smooth' });
 }
 function rotateItem() { const f = P.furniture.find(f => f.id === selD?.id); if (!f) return; f.rot = ((f.rot || 0) + Math.PI / 2) % (Math.PI * 2); viewer.refreshFurniture(); changed('furniture'); }
 function removeItem() { if (selD?.kind !== 'item') return; P.furniture = P.furniture.filter(f => f.id !== selD.id); viewer.select(null); viewer.refreshFurniture(); changed('furniture'); }
@@ -1144,12 +1244,12 @@ function furnishRoom(r) {
   else if (t === 'utility') placeIn(r, 'washer', {}, 'tl');
   return P.furniture.length - n0;
 }
-$('#autoBtn').onclick = () => {
+function furnishAll() {
   let n = 0, skipped = 0;
   for (const r of roomsInfo.rooms) { if (!r.name) continue; if (P.furniture.some(f => roomKeyAt(f.x, f.z)?.key === r.key)) { skipped++; continue; } n += furnishRoom(r); }
   if (!n) { toast(skipped ? 'Every named room already has furniture.' : 'Name your rooms in step 1 first (Bedroom, Kitchen, Living…).', 3500); return; }
   viewer.refreshFurniture(); changed('furniture'); toast(`Added ${n} items${skipped ? `; skipped ${skipped} rooms that already had furniture` : ''}. Click any item to change it.`, 3500);
-};
+}
 $('#clearFurn').onclick = async () => { if (!P.furniture.length) return; if (!(await confirmBox('Remove all furniture from this home?'))) return; P.furniture = []; viewer.select(null); viewer.refreshFurniture(); changed('furniture'); };
 
 // ----- styles -----
@@ -1189,7 +1289,7 @@ function applyPreset(key) {
 }
 function renderStyles() {
   $('#presets').innerHTML = Object.entries(PRESETS).map(([k, s]) => `<button class="preset" data-preset="${k}"><span class="dots">${s.dots.map(c => `<i style="background:${c}"></i>`).join('')}</span><b>${esc(s.name)}</b><span>${esc(s.desc)}</span></button>`).join('');
-  $$('#presets .preset').forEach(b => b.onclick = () => { pushHist(); applyPreset(b.dataset.preset); rebuild(); changed('finish'); renderStyles(); toast(PRESETS[b.dataset.preset].name + ' style applied. Undo with Ctrl+Z on the plan screen, or pick another style.'); });
+  $$('#presets .preset').forEach(b => b.onclick = () => { applyPreset(b.dataset.preset); rebuild(); changed('preset'); renderStyles(); toast(PRESETS[b.dataset.preset].name + ' style applied. Press Undo to go back, or pick another style.'); });
   const list = $('#roomList'); list.innerHTML = '';
   for (const r of roomsInfo.rooms) {
     const f = roomFinish(P, r.key), b = document.createElement('button'); b.className = 'rbtn';
@@ -1366,13 +1466,11 @@ $('#tourBtn').onclick = async () => {
     const { blob, ext } = await viewer.recordTour(p => ($('#tourBar').style.width = Math.round(p * 100) + '%'), tourCtl.signal);
     $('#tourBusy').hidden = true;
     const url = URL.createObjectURL(blob);
-    const m = document.createElement('div'); m.className = 'modal';
-    m.innerHTML = `<div role="dialog" aria-modal="true" aria-label="Your tour"><h2>Your tour is ready</h2><video controls autoplay muted playsinline></video><p class="muted small">${ext === 'webm' ? 'Saved as WebM. It plays in Chrome, Firefox and VLC; WhatsApp may need it converted to MP4.' : 'Saved as MP4, ready for WhatsApp and Instagram.'}</p><div class="row"><button class="btn primary" data-s>Download video</button><button class="btn" data-c>Close</button></div></div>`;
-    m.querySelector('video').src = url; document.body.append(m);
-    m.querySelector('[data-c]').onclick = () => { URL.revokeObjectURL(url); m.remove(); };
+    const m = openModal(`<h2>Your tour is ready</h2><video controls autoplay muted playsinline></video><p class="muted small">${ext === 'webm' ? 'Saved as WebM. It plays in Chrome, Firefox and VLC; WhatsApp may need it converted to MP4.' : 'Saved as MP4, ready for WhatsApp and Instagram.'}</p><div class="row"><button class="btn primary" data-s>Download video</button><button class="btn" data-c>Close</button></div>`, 'Your tour', () => URL.revokeObjectURL(url));
+    m.querySelector('video').src = url;
+    m.querySelector('[data-c]').onclick = () => m.close();
     m.querySelector('[data-s]').onclick = async () => {
-      if (!caps.downloads) { toast('Downloads are not available in this view.'); return; }
-      try { await caps.downloads.save({ filename: `${safeName(P.name)}-tour.${ext}`, data: blob }); toast('Video saved.'); }
+      try { await saveFile(`${safeName(P.name)}-tour.${ext}`, blob); toast('Video saved.'); }
       catch (e) { if (e?.code !== 'declined') toast('The video could not be saved here.'); }
     };
   } catch (e) { $('#tourBusy').hidden = true; if (e?.message !== 'cancelled') toast(e?.message || 'Could not make the tour in this browser.', 4000); }
@@ -1411,7 +1509,7 @@ async function save() {
   try {
     if (caps.db && me) await caps.db.collection('data/users/' + me).doc(P.id).set(body);
     else if (!localPut(body)) throw { code: 'local' };
-    dirty = false; $('#saveState').textContent = caps.db && me ? 'Saved to your homes' : 'Saved in this browser';
+    setDirty(false); $('#saveState').textContent = caps.db && me ? 'Saved to your homes' : 'Saved in this browser';
     if (P.sharedAs) shareHome(true);
   } catch (e) {
     $('#saveState').textContent = 'Not saved';
@@ -1423,15 +1521,21 @@ $('#saveBtn').onclick = save; $('#save2').onclick = save;
 function openProject(p, asCopy = null) {
   P = normalise(JSON.parse(JSON.stringify(p)));
   if (asCopy) { P.id = uid(); P.name = 'Copy of ' + P.name; P.sharedFrom = asCopy; P.sharedAs = null; P.createdAt = Date.now(); }
-  hist = []; fut = []; sel = null; detCanvas = null; lastDet = null; underlay = null; dirty = !!asCopy;
-  $('#projName').value = P.name; $('#saveState').textContent = asCopy ? 'Unsaved copy' : 'Saved';
+  hist = []; fut = []; sel = null; detCanvas = null; lastDet = null; underlay = null; setDirty(!!asCopy);
+  $('#projName').value = $('#projName2').value = P.name; $('#saveState').textContent = asCopy ? 'Unsaved copy' : 'Saved';
   roomsInfo = computeRooms(P);
   if (viewer) viewer.select(null);
   show('design');
 }
+// Inside Claude, files go through the downloads capability; on your own site a normal browser download is used.
+async function saveFile(filename, data) {
+  if (caps.downloads) return caps.downloads.save({ filename, data });
+  const blob = data instanceof Blob ? data : new Blob([data], { type: 'application/json' });
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: filename });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
 $('#exportBtn').onclick = async () => {
-  if (!caps.downloads) { toast('Downloads are not available in this view.'); return; }
-  try { await caps.downloads.save({ filename: safeName(P.name) + '.ghar3d.json', data: JSON.stringify(serialise(true)) }); toast('File saved.'); }
+  try { await saveFile(safeName(P.name) + '.ghar3d.json', JSON.stringify(serialise(true))); toast('File saved.'); }
   catch (e) { if (e?.code !== 'declined') toast('Could not save the file here.'); }
 };
 $('#importIn').onchange = async e => {
@@ -1458,7 +1562,7 @@ async function shareHome(quiet = false) {
     const entry = { code: pid, name: P.name, thumb: P.thumb || makeThumb(), updatedAt: Date.now(), rooms: rooms.filter(r => r.name).length, sqft: Math.round(rooms.reduce((s, r) => s + r.area, 0) * SQFT) };
     const homes = [entry, ...cur.filter(h => h.code !== pid)].slice(0, 12);
     await idxRef.set({ homes });
-    if (!quiet) { await caps.db.collection('data/users/' + me).doc(P.id).set(serialise(sizeOf(serialise(true)) < 240000)).catch(() => {}); dirty = false; $('#saveState').textContent = 'Saved'; }
+    if (!quiet) { await caps.db.collection('data/users/' + me).doc(P.id).set(serialise(sizeOf(serialise(true)) < 240000)).catch(() => {}); setDirty(false); $('#saveState').textContent = 'Saved'; }
     renderShare(); if (!quiet) toast('Shared. Anyone with the code can open a copy.');
   } catch (e) {
     toast(e?.code === 'invalid_argument' ? 'You have view-only access, so you cannot share from here.' : 'Could not share right now.', 4000);
@@ -1522,6 +1626,7 @@ async function openShared(codeStr) {
   } catch { toast('Could not open that home.'); }
 }
 $('#codeForm').onsubmit = e => { e.preventDefault(); openShared($('#codeIn').value); };
+$('#codeShow').onclick = () => { const f = $('#codeForm'); f.hidden = !f.hidden; $('#codeShow').setAttribute('aria-expanded', String(!f.hidden)); if (!f.hidden) $('#codeIn').focus(); };
 
 function card(h, onOpen, by) {
   const b = document.createElement('button'); b.className = 'card';
@@ -1554,6 +1659,21 @@ async function renderHomeLists() {
   } catch { gal.innerHTML = '<div class="empty">Community homes could not load.</div>'; }
 }
 
+// ---------------- phones and tablets: the side panel becomes a resizable panel under the view ----------------
+// Drag the grip to resize it; tap the grip to step between small, half and large.
+const narrow = () => matchMedia('(max-width:900px)').matches;
+function sheetSizes(panel) { const H = panel.parentElement.clientHeight; return [96, Math.round(H * 0.45), Math.max(Math.round(H * 0.45), H - 160)]; }
+function setSheet(panel, px) { const [lo, , hi] = sheetSizes(panel); panel.style.setProperty('--sheet-h', Math.max(lo, Math.min(hi, Math.round(px))) + 'px'); }
+function openSheet() { if (!narrow()) return; const panel = $('#design .panel'), [, mid] = sheetSizes(panel); if (panel.offsetHeight < mid - 10) setSheet(panel, mid); }
+for (const panel of $$('.work .panel')) {
+  const grip = panel.querySelector('.grip'); let drag = null, moved = false;
+  grip.addEventListener('pointerdown', e => { drag = { y: e.clientY, h: panel.offsetHeight }; moved = false; grip.setPointerCapture(e.pointerId); });
+  grip.addEventListener('pointermove', e => { if (!drag) return; const dy = drag.y - e.clientY; if (Math.abs(dy) > 4) moved = true; if (moved) setSheet(panel, drag.h + dy); });
+  const end = () => { drag = null; }; grip.addEventListener('pointerup', end); grip.addEventListener('pointercancel', end);
+  grip.addEventListener('click', () => { if (moved) { moved = false; return; } const sz = sheetSizes(panel), h = panel.offsetHeight; setSheet(panel, sz.find(v => v > h + 10) ?? sz[0]); });
+}
+window.addEventListener('resize', () => { for (const panel of $$('.work .panel')) if (panel.style.getPropertyValue('--sheet-h')) setSheet(panel, panel.offsetHeight); });
+
 // ---------------- boot ----------------
 async function boot() {
   for (let i = 0; i < 40 && !window.claude?.use; i++) await new Promise(r => setTimeout(r, 100));
@@ -1564,6 +1684,10 @@ async function boot() {
     if (caps.user) { me = await Promise.resolve(caps.user.id()).catch(() => null); canWrite = await Promise.resolve(caps.user.can?.('data.write')).catch(() => null); }
   }
   capsReady = true;
+  // AI features need Claude; sharing, share codes and Community need Claude sign-in. Off Claude they stay hidden.
+  document.body.classList.toggle('has-ai', !!caps.sample);
+  document.body.classList.toggle('has-db', !!caps.db);
+  if (!caps.sample && $('[data-tab=ai]').getAttribute('aria-selected') === 'true') showTab('furnish');
   if (current === 'home') renderHomeLists();
   if (current === 'design') renderShare();
   const h = location.hash.slice(1);
