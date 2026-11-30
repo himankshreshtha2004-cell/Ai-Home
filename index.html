@@ -115,11 +115,38 @@ main{flex:1;display:flex;flex-direction:column;min-height:0}
 
 /* design */
 .vt{right:auto}
-.place,.selbar{position:absolute;left:50%;transform:translateX(-50%);bottom:14px;background:#1c1b19ee;color:#fff;border-radius:999px;padding:6px 8px 6px 16px;display:flex;gap:8px;align-items:center;font-size:14px;z-index:3;white-space:nowrap;max-width:calc(100% - 24px)}
+.place,.selbar{position:absolute;left:50%;transform:translateX(-50%);bottom:124px;background:#1c1b19ee;color:#fff;border-radius:999px;padding:6px 8px 6px 16px;display:flex;gap:8px;align-items:center;font-size:14px;z-index:3;white-space:nowrap;max-width:calc(100% - 24px)}
 .selbar .tool,.place .tool{min-height:34px}
 .walkhelp{position:absolute;right:12px;top:12px;background:#1c1b19d9;color:#fff;border-radius:10px;padding:8px 12px;font-size:13px;z-index:3;max-width:260px}
-.joy{position:absolute;left:22px;bottom:22px;width:120px;height:120px;border-radius:50%;background:#ffffff40;border:2px solid #ffffffa0;z-index:3;touch-action:none;backdrop-filter:blur(4px)}
+.joy{position:absolute;left:22px;bottom:80px;width:120px;height:120px;border-radius:50%;background:#ffffff40;border:2px solid #ffffffa0;z-index:3;touch-action:none;backdrop-filter:blur(4px)}
 .joy i{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px;border-radius:50%;background:#fff;box-shadow:0 2px 8px #0004}
+.roombar{position:absolute;left:0;right:0;bottom:0;display:flex;gap:6px;align-items:center;padding:8px 10px;background:linear-gradient(transparent,#1c1b1955 40%);z-index:3}
+.rbscroll{flex:1;display:flex;gap:6px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;padding:2px}
+.rbscroll::-webkit-scrollbar{display:none}
+.rb{flex:none;scroll-snap-align:start;min-height:44px;padding:0 14px;border-radius:999px;border:1px solid #d9d2c7;background:#fff;color:#1c1b19;font-size:14px;font-weight:600;display:flex;flex-direction:column;justify-content:center;line-height:1.15;text-align:left}
+.rb small{font-weight:400;font-size:11px;color:#66625b}
+.rb[aria-current=true]{background:#b4432a;border-color:#b4432a;color:#fff}.rb[aria-current=true] small{color:#ffe3d9}
+.walkin{position:absolute;left:50%;transform:translateX(-50%);bottom:76px;z-index:4;min-height:52px;padding:0 28px;font-size:17px;box-shadow:0 8px 24px #0005}
+.roomtools{position:absolute;right:12px;top:12px;background:#fffffff2;color:#1c1b19;border-radius:12px;padding:10px 12px;z-index:3;display:flex;flex-direction:column;gap:4px;box-shadow:0 4px 14px #0002;max-width:240px}
+.roomtools b{font:700 18px Sora,sans-serif}.roomtools span{font-size:12px;color:#66625b}
+.quick{display:flex;flex-wrap:wrap;gap:6px}
+.minimap{position:absolute;right:12px;top:62px;z-index:4;width:200px;height:200px;border-radius:14px;overflow:hidden;background:#f6f3eeee;box-shadow:0 6px 18px #0003;border:2px solid #fff}
+.minimap canvas{width:100%;height:100%;display:block;cursor:pointer;touch-action:none}
+.minimap.small{width:44px;height:44px}.minimap.small canvas{display:none}
+.mmtoggle{position:absolute;right:4px;top:4px;width:28px;height:28px;border-radius:50%;border:0;background:#1c1b19cc;color:#fff;font-weight:700}
+.banner{position:absolute;left:50%;top:70px;transform:translate(-50%,-10px);background:#1c1b19d9;color:#fff;padding:8px 18px;border-radius:999px;font:700 18px Sora,sans-serif;opacity:0;transition:.35s;pointer-events:none;z-index:4}
+.banner.on{opacity:1;transform:translate(-50%,0)}
+.ideas{position:absolute;left:12px;bottom:72px;z-index:3;display:flex;gap:6px;flex-wrap:wrap;max-width:min(560px,calc(100% - 230px))}
+.ideas b{background:#1c1b19d9;color:#fff;border-radius:999px;padding:6px 12px;font-size:13px}
+.ideas .chip{background:#fff;box-shadow:0 2px 6px #0002}
+.designme{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#fff;color:#1c1b19;border-radius:16px;padding:18px;width:min(380px,calc(100% - 24px));z-index:5;box-shadow:0 14px 40px #0004;display:flex;flex-direction:column;gap:8px}
+.designme b{font:700 20px Sora,sans-serif}.designme span{font-size:14px;color:#66625b}
+.vhint{bottom:76px;left:50%;right:auto;transform:translateX(-50%);white-space:nowrap;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis}
+.texrow{display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:8px}
+.texrow button{border:2px solid transparent;background:none;padding:0;border-radius:10px;display:flex;flex-direction:column;gap:3px;align-items:stretch;text-align:left;font-size:12px;line-height:1.2;color:var(--ink)}
+.texrow img{width:100%;aspect-ratio:1;border-radius:8px;display:block;object-fit:cover;box-shadow:inset 0 0 0 1px #0002}
+.texrow span{padding:0 2px 2px}
+.texrow button[aria-pressed=true]{border-color:var(--brick)}
 .tabs{display:flex;gap:2px;overflow-x:auto;border-bottom:1px solid var(--line);margin:-20px -20px 0;padding:0 12px;background:var(--bg);position:sticky;top:-20px;z-index:2}
 .tabs button{border:0;background:none;padding:14px 8px;font-weight:600;font-size:14px;color:var(--muted);border-bottom:3px solid transparent;white-space:nowrap;min-height:48px}
 .tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--brick)}
@@ -194,13 +221,26 @@ textarea{font:inherit;font-size:16px;width:100%;border:1px solid var(--line);bor
   .tabs{top:-20px}
 }
 @media(max-width:600px){
-  .walkhelp{top:auto;bottom:12px;right:12px;max-width:170px}
+  .minimap{width:130px;height:130px;top:auto;bottom:70px}
+  .ideas{max-width:calc(100% - 160px);bottom:72px}
+  .walkhelp{top:auto;bottom:70px;right:12px;max-width:170px}
+  .roomtools{top:auto;bottom:66px;right:8px;left:8px;max-width:none;padding:6px 8px;flex-direction:row;align-items:center;justify-content:space-between}.roomtools b{font-size:15px}.roomtools span{display:none}.roomtools .row{flex-wrap:nowrap;gap:6px}.roomtools .tool{min-height:36px}
   .proj{margin-left:0;width:100%}.proj input{width:100%;flex:1}
   .drop{min-height:280px}
   .tool kbd{display:none}
   .items{grid-template-columns:1fr}
 }
 @media(prefers-reduced-motion:reduce){.drop,.toast{transition:none}.spin{animation-duration:3s}}
+.roomtools{left:50%!important;right:auto!important;top:auto!important;bottom:70px!important;transform:translateX(-50%);flex-direction:row!important;align-items:center;gap:10px!important;max-width:calc(100% - 24px)!important;padding:6px 8px 6px 16px!important;border-radius:999px!important;white-space:nowrap}
+.roomtools b{font-size:16px!important}.roomtools span{display:inline!important;font-size:12px}
+.roomtools .row{flex-wrap:nowrap}
+.ideas{top:62px;bottom:auto!important;left:12px;max-width:calc(100% - 240px)!important}
+@media(max-width:600px){.roomtools span{display:none!important}.minimap{top:auto!important;bottom:124px!important;width:120px!important;height:120px!important}.ideas{display:none!important}.place,.selbar{bottom:66px;top:auto;left:8px;right:8px;transform:none;justify-content:space-between;font-size:13px;padding:4px 6px 4px 12px}.selbar #selTxt{max-width:90px;overflow:hidden;text-overflow:ellipsis}.selbar .tool{padding:0 10px}body.bar-on .joy{bottom:136px}body.bar-on .minimap{bottom:180px!important}body.bar-on .roomtools{bottom:122px!important}}
+.selbar .tool[aria-pressed=true]{background:#e2603b;color:#fff;border-color:#e2603b}
+.rng{display:grid;grid-template-columns:1fr 70px;gap:4px 8px;align-items:center}.rng input[type=range]{width:100%;accent-color:var(--brick)}.rng input[type=number]{width:70px;padding:6px;border:1px solid var(--line,#ddd);border-radius:8px;font:inherit}.rng span{grid-column:1/-1}
+.texrow img{background:#f4f2ee}
+.item img{width:100%;aspect-ratio:4/3;object-fit:contain;border-radius:6px;background:#f4f2ee;margin-bottom:4px}
+#ptBusy{background:transparent;align-content:end;padding-bottom:90px}#ptBusy>*{background:#fffffff0;border-radius:10px;padding:4px 10px}#ptBusy .spin{display:none}#ptBusy .bar{width:min(360px,80%);padding:0}
 </style>
 </head>
 <body>
@@ -302,6 +342,11 @@ textarea{font:inherit;font-size:16px;width:100%;border:1px solid var(--line);bor
       </section>
       <section id="selEdit" hidden></section>
       <section>
+        <h3>Gaps in walls</h3>
+        <p class="muted small">Joins broken walls on the same line and closes rooms. Wide gaps become doors and windows.</p>
+        <button class="btn small" id="gapBtn">Auto-fix gaps</button>
+      </section>
+      <section>
         <h3>Scale</h3>
         <p class="muted small" id="scaleNote"></p>
         <button class="btn small" id="scaleBtn">Set scale from a wall I know</button>
@@ -310,7 +355,7 @@ textarea{font:inherit;font-size:16px;width:100%;border:1px solid var(--line);bor
         <h3>Room names</h3>
         <p class="muted small" id="aiNote">Claude can read the room names and check doors and windows from your drawing.</p>
         <button class="btn small" id="aiBtn">Read the plan with Claude</button>
-        <button class="btn small" id="sketchBtn">Rebuild it as a hand sketch</button>
+        <button class="btn small" id="sketchBtn">Clean up the plan with Claude</button>
       </section>
       <section>
         <h3>New walls</h3>
@@ -328,20 +373,30 @@ textarea{font:inherit;font-size:16px;width:100%;border:1px solid var(--line);bor
   <div class="work">
     <div class="stage" id="viewHost">
       <div class="toolbar vt" role="toolbar" aria-label="View">
-        <button class="tool" data-view="orbit" aria-pressed="true">Dollhouse</button>
+        <button class="tool" data-view="plan" aria-pressed="true">3D plan</button>
+        <button class="tool" data-view="orbit" aria-pressed="false">Overview</button>
         <button class="tool" data-view="walk" aria-pressed="false">Walk</button>
-        <button class="tool" data-view="top" aria-pressed="false">Top</button>
+        <button class="tool" data-view="front" aria-pressed="false">Front</button>
+        <button class="tool" id="zoomOut" aria-label="Zoom out">−</button>
+        <button class="tool" id="zoomIn" aria-label="Zoom in">+</button>
         <span class="sep"></span>
-        <button class="tool" id="cutBtn" aria-pressed="true">Cutaway walls</button>
+        <button class="tool" id="photoBtn">Photo</button><button class="tool" id="ptBtn" title="Simulates real light bouncing around the room. Takes about a minute.">Realistic photo</button>
+        <button class="tool" id="hdBtn" aria-pressed="true">Realistic light</button>
         <button class="tool" id="eveBtn" aria-pressed="false">Evening</button>
         <button class="tool" id="tourBtn">Film a tour</button>
-        <button class="tool" id="resetBtn">Reset view</button>
       </div>
-      <div class="walkhelp" id="walkHelp" hidden>Drag to look around. Walk with W A S D or the arrow keys, Shift to go faster. On a phone, use the joystick.</div>
-      <div class="joy" id="joy" hidden><i></i></div>
+      <div class="hint vhint" id="viewHint" hidden>Pick a room at the bottom, or double-tap a room, to stand inside it.</div>
       <div class="place" id="placeBar" hidden><span id="placeTxt"></span><button class="tool" id="placeRot">Rotate</button><button class="tool" id="placeCancel">Cancel</button></div>
-      <div class="selbar" id="selBar" hidden><span id="selTxt"></span><button class="tool" id="selRot">Rotate</button><button class="tool" id="selDel">Remove</button></div>
-      <div class="busy" id="tourBusy" hidden><div class="spin"></div><p>Filming your tour. Keep this tab open.</p><div class="bar"><i id="tourBar"></i></div></div>
+      <div class="selbar" id="selBar" hidden><span id="selTxt"></span><button class="tool" id="selMove" aria-pressed="false" title="Drag the item to move it. You can also press and hold on it.">Move</button><button class="tool" id="selRot">Rotate</button><button class="tool" id="selDel">Remove</button><button class="tool" id="selX" aria-label="Done, unselect">Done</button></div>
+      <div class="busy" id="ptBusy" hidden><div class="spin"></div><p id="ptTxt">Getting the room ready…</p><div class="bar"><i id="ptBar"></i></div><p class="muted small">The picture gets cleaner every second. Stop any time to keep it as it is.</p><button class="btn small" id="ptStop">Stop and keep</button></div>
+      <div class="busy" id="tourBusy" hidden><div class="spin"></div><p>Making a smooth tour video: from the front door through every room. Keep this tab open.</p><div class="bar"><i id="tourBar"></i></div><button class="btn small" id="tourStop">Cancel</button></div>
+      <div class="roomtools" id="roomTools" hidden><b id="rtName"></b><span id="rtSub"></span><div class="row"><button class="tool" id="rtPrev" aria-label="Previous view">‹ View</button><button class="tool" id="rtNext" aria-label="Next view">View ›</button><button class="tool" id="rtIn">Go inside</button><button class="tool" id="rtHome">Back to plan</button></div></div>
+      <nav class="roombar" id="roomBar" aria-label="Rooms"><button class="tool" id="rbPrev" aria-label="Previous room">‹</button><div class="rbscroll" id="rbList"></div><button class="tool" id="rbNext" aria-label="Next room">›</button></nav>
+      <div class="minimap" id="miniWrap" hidden><canvas id="minimap" aria-label="Map of the house. Tap a spot to walk there."></canvas><button class="mmtoggle" id="mmToggle" aria-label="Hide map">–</button></div>
+      <div class="banner" id="roomBanner" aria-live="polite"></div>
+      <div class="joy" id="joy" hidden><i></i></div>
+      <div class="ideas" id="ideas" hidden></div>
+      <div class="designme" id="designMe" hidden><b>Let Ghar3D design it?</b><span>Furniture, colours, floors, ceilings and curtains for every room, in one style. You can change anything after.</span><div class="row"><button class="btn small primary" id="dmGo">Design my home</button><button class="btn small" id="dmNo">Not now</button></div></div>
     </div>
     <aside class="panel" aria-label="Design tools">
       <div class="tabs" role="tablist">
@@ -356,6 +411,7 @@ textarea{font:inherit;font-size:16px;width:100%;border:1px solid var(--line);bor
       <div data-pane="furnish">
         <section>
           <p class="muted small">Click anything in the 3D view to change it: a sofa, a floor, a wall, a door or a window. To add something, pick it below and click the floor.</p>
+          <button class="btn primary" id="designAll">Design my whole home</button>
           <div class="row"><button class="btn small" id="autoBtn">Furnish every room for me</button><button class="btn small" id="clearFurn">Clear furniture</button></div>
           <div id="catalog"></div>
         </section>
@@ -422,7 +478,7 @@ textarea{font:inherit;font-size:16px;width:100%;border:1px solid var(--line);bor
 </section>
 </main>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js"}}</script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/","three-mesh-bvh":"https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.8.3/build/index.module.js","three-gpu-pathtracer":"https://cdn.jsdelivr.net/npm/three-gpu-pathtracer@0.0.23/build/index.module.js"}}</script>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

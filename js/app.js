@@ -1,6 +1,6 @@
 import { detectPlan } from './detect.js';
-import { uid, wallLen, projectOnWall, planFromDetection, planFromRooms, computeRooms, bounds, wallPieces, estimate, vastu, vastuItems, vastuScore, zoneOf, roomFinish, FLOORS, WALL_FINISHES, OPENING_PRICES, SQFT } from './geom.js';
-import { createViewer, CATALOG, itemOpts, WOOD, FRAME, CURTAIN, DOOR_STYLES, WINDOW_STYLES, GRILLS } from './scene.js';
+import { uid, wallLen, projectOnWall, planFromDetection, planFromRooms, computeRooms, bounds, wallPieces, estimate, vastu, vastuItems, vastuScore, zoneOf, roomFinish, closeGaps, removeStrays, FLOORS, WALL_FINISHES, OPENING_PRICES, openingPrice, openingSpan, CEILINGS, SQFT } from './geom.js';
+import { createViewer, CATALOG, itemOpts, itemThumb, openingThumb, WOOD, FRAME, CURTAIN, DOOR_STYLES, WINDOW_STYLES, GRILLS, COVERS, GLASS, JAALI, texturePreview } from './scene.js';
 
 const ARTIFACT_URL = 'https://claude.ai/artifact/5ZFugbD9otGQqZcrrfSmp9';
 const $ = s => document.querySelector(s);
@@ -107,6 +107,12 @@ async function startFromFile(blob, isSample = false) {
   det.openings.forEach((o, i) => (o.n = i + 1));
   const g = planFromDetection(det, ppm);
   P.walls = g.walls; P.openings = g.openings;
+  let messy = false;
+  if (!isSample && P.walls.length) {
+    closeGaps(P, 2.6); removeStrays(P);
+    const rs = computeRooms(P).rooms, bb = bounds(P), cover = rs.reduce((t, r) => t + r.area, 0) / Math.max(1, bb.w * bb.h);
+    messy = cover < 0.55 || rs.length < 2;
+  }
   if (isSample) {
     P.name = 'Sample 2BHK'; $('#projName').value = P.name;
     const L = [['Bedroom 1', 265, 272], ['Living / Dining', 580, 454], ['Kitchen', 860, 230], ['Bedroom 2', 860, 671], ['Toilet', 195, 706], ['Pooja', 370, 545]];
@@ -118,8 +124,9 @@ async function startFromFile(blob, isSample = false) {
   if (!P.walls.length) setHint('No walls were found automatically. Try “Read the plan with Claude”, or draw walls with the Wall tool.');
   else setHint(`Found ${P.walls.length} walls and ${P.openings.length} doors and windows. Check them against your drawing, then press “Build my 3D home”.`);
   if (isSample) return;
-  if (uploadKind === 'sketch' || P.walls.length < 5) {
-    if (caps.sample) { if (uploadKind !== 'sketch') toast('This looks like a sketch, so Claude will read the sizes written on it.', 3500); runSketch({ canvas: detCanvas }); }
+  if (uploadKind === 'sketch' || P.walls.length < 5 || messy) {
+    if (caps.sample) { if (uploadKind !== 'sketch') toast(messy ? 'Some walls were broken or unclear, so Claude is redrawing the plan cleanly from your image.' : 'This looks like a sketch, so Claude will read the sizes written on it.', 4500); runSketch({ canvas: detCanvas }); }
+    else if (messy) setHint('Some walls are broken. Press “Auto-fix gaps”, then fix the rest with the Wall tool.');
     else if (uploadKind === 'sketch') setHint('Claude is needed to read hand sketches and it is not available here. Draw the walls with the Wall tool instead.');
     else runAI(true);
   } else runAI(true);
@@ -147,7 +154,8 @@ $('#descForm').onsubmit = async e => {
   $('#projName').value = P.name; show('fix');
   runSketch({ text: t.slice(0, 1500) });
 };
-$('#sketchBtn').onclick = () => detCanvas ? runSketch({ canvas: detCanvas }) : toast('Upload a sketch first.');
+$('#sketchBtn').onclick = () => detCanvas ? runSketch({ canvas: detCanvas }) : toast('Upload a plan image first.');
+$('#gapBtn').onclick = () => { if (!P.walls.length) return; pushHist(); const n = closeGaps(P, 4) + removeStrays(P); changed('wall'); renderSel(); draw(); toast(n ? `Fixed ${n} gaps and stray bits.` : 'No gaps found to fix.'); };
 function layoutJSON(withBox) {
   return '{"rooms":[{"name":"Living Room","x":0,"y":0,"w":4.5,"h":3.6}],"doors":[{"x":2.2,"y":3.6,"w":1.0,"main":true}],"windows":[{"x":0,"y":1.8,"w":1.5}],"northDegrees":null,"notes":"one short sentence"' + (withBox ? ',"box":{"x0":0.1,"y0":0.1,"x1":0.9,"y1":0.9}' : '') + '}';
 }
@@ -676,57 +684,223 @@ function roomType(name = '') {
 function ensureViewer() {
   if (viewer) return viewer;
   viewer = createViewer($('#viewHost'), {
-    onSelect: s => { selD = s; renderInspector(); },
+    onSelect: s => { selD = s; viewer?.setMoveMode(false); $('#selMove')?.setAttribute('aria-pressed', 'false'); renderInspector(); },
+    onGrab: on => { if (on) toast('Moving. Let go to place it.', 1500); },
     onChange: what => { changed(what); if (selD?.kind === 'item') renderInspector(); },
-    onPlacing: t => { $('#placeBar').hidden = !t; if (t) $('#placeTxt').textContent = `Click the floor to place: ${CATALOG[t].name}`; $$('.item').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.item === t))); },
-    walkStart: () => {
+    onPlacing: t => { $('#placeBar').hidden = !t; syncBars(); if (t) $('#placeTxt').textContent = `Tap the floor to place: ${CATALOG[t].name}`; $$('.item').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.item === t))); },
+    frontView: () => {
       const e = entrances()[0]; if (!e) return null;
       const b = bounds(P), dx = b.cx - e.x, dy = b.cy - e.y, w = P.walls.find(w => w.id === e.wall);
       let nx = 0, ny = 0;
       if (w) { const L = wallLen(w); nx = -(w.y2 - w.y1) / L; ny = (w.x2 - w.x1) / L; if (nx * dx + ny * dy < 0) { nx = -nx; ny = -ny; } }
-      return { x: e.x + nx * 1.2, z: e.y + ny * 1.2, yaw: Math.atan2(-nx, -ny) };
+      return { x: e.x - nx * 6, z: e.y - ny * 6, yaw: Math.atan2(-nx, -ny) };
     },
-    onMode: m => {
+    onEnterRoom: key => setView('room', key),
+    walkStart: () => { const f = mainDoorFrame(); return f ? { x: f.x + f.nx * 1.2, z: f.y + f.ny * 1.2, yaw: Math.atan2(-f.nx, -f.ny) } : null; },
+    onRoom: key => { const r = roomsInfo.rooms.find(r => r.key === key); if (r) { showBanner(r.name || 'Unnamed space'); if (!selD || selD.kind === 'room') viewer.select({ kind: 'room', id: key }); renderIdeas(key); } else { showBanner('Outside'); $('#ideas').hidden = true; } },
+    onQuality: on => { $('#hdBtn').setAttribute('aria-pressed', String(on)); toast('Switched to fast mode so it stays smooth. Turn “Realistic light” back on any time.', 4000); },
+    onMode: (m, focus, idx, n) => {
       $$('[data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === m)));
-      const coarse = matchMedia('(pointer:coarse)').matches;
-      $('#walkHelp').hidden = m !== 'walk'; $('#joy').hidden = m !== 'walk' || !coarse;
-      if (coarse) $('#walkHelp').textContent = 'Drag to look around. Use the joystick to walk.';
+      const r = m === 'room' ? roomsInfo.rooms.find(r => r.key === focus) : null;
+      $('#roomTools').hidden = !(r || m === 'front');
+      $('#rtPrev').hidden = $('#rtNext').hidden = !r || n < 2; $('#rtIn').hidden = m !== 'front';
+      if (r) { const vi = viewer.viewInfo; $('#rtName').textContent = r.name || 'Unnamed space'; $('#rtSub').textContent = `View ${vi.idx + 1} of ${vi.n}`; if (selD?.kind !== 'room' || selD.id !== r.key) viewer.select({ kind: 'room', id: r.key }); }
+      else if (m === 'front') { $('#rtName').textContent = 'Front of the house'; $('#rtSub').textContent = 'Drag to look around'; }
+      $('#viewHint').hidden = m !== 'plan' || hintSeen;
+      const eyeV = m === 'walk' || m === 'room' || m === 'front';
+      $('#miniWrap').hidden = !eyeV; $('#joy').hidden = m !== 'walk' || !matchMedia('(pointer:coarse)').matches;
+      if (m === 'room' && r) renderIdeas(r.key); else if (m !== 'walk') $('#ideas').hidden = true;
+      $('#designMe').hidden = !(m === 'plan' && !P.furniture.length && !dmDismissed && roomsInfo.rooms.some(x => x.name));
+      if (m === 'walk' && !walkTipShown) { walkTipShown = true; toast(matchMedia('(pointer:coarse)').matches ? 'Tap the floor or the map to walk there. Use the joystick to move, drag to look around.' : 'Tap the floor or the map to walk there. W A S D to move, drag to look around.', 5000); }
+      renderRoomBar();
     },
   });
   return viewer;
 }
+let hintSeen = false, dmDismissed = false, walkTipShown = false;
+function mainDoorFrame() {
+  const e = entrances()[0]; if (!e) return null;
+  const b = bounds(P), dx = b.cx - e.x, dy = b.cy - e.y, w = P.walls.find(w => w.id === e.wall);
+  let nx = 0, ny = 0;
+  if (w) { const L = wallLen(w); nx = -(w.y2 - w.y1) / L; ny = (w.x2 - w.x1) / L; if (nx * dx + ny * dy < 0) { nx = -nx; ny = -ny; } }
+  return { x: e.x, y: e.y, nx, ny };
+}
+let bannerT = 0;
+function showBanner(t) { const b = $('#roomBanner'); b.textContent = t; b.classList.add('on'); clearTimeout(bannerT); bannerT = setTimeout(() => b.classList.remove('on'), 1800); }
+// ----- minimap -----
+const mm = $('#minimap'); let mmView = null, mmT = 0;
+function drawMinimap() {
+  const r = mm.getBoundingClientRect(); if (!r.width || !viewer) return;
+  const d = window.devicePixelRatio || 1; if (mm.width !== Math.round(r.width * d)) { mm.width = Math.round(r.width * d); mm.height = Math.round(r.height * d); }
+  const x = mm.getContext('2d'); x.setTransform(d, 0, 0, d, 0, 0); x.clearRect(0, 0, r.width, r.height);
+  const b = bounds(P), pad = 10, s = Math.min((r.width - 2 * pad) / (b.w || 1), (r.height - 2 * pad) / (b.h || 1));
+  const ox = (r.width - b.w * s) / 2 - b.x0 * s, oy = (r.height - b.h * s) / 2 - b.y0 * s; mmView = { s, ox, oy };
+  const pose = viewer.pose, here = roomKeyAt(pose.x, pose.z)?.key;
+  for (const rm of roomsInfo.rooms) { x.fillStyle = rm.key === here ? '#f2c4b2' : '#ece3d4'; for (const rc of rm.rects) x.fillRect(ox + rc.x * s, oy + rc.y * s, rc.w * s + 0.5, rc.h * s + 0.5); }
+  x.strokeStyle = '#1c1b19'; x.lineCap = 'square';
+  for (const w of P.walls) { x.lineWidth = Math.max(1.5, w.t * s); x.beginPath(); x.moveTo(ox + w.x1 * s, oy + w.y1 * s); x.lineTo(ox + w.x2 * s, oy + w.y2 * s); x.stroke(); }
+  x.strokeStyle = '#f6f3ee'; x.lineWidth = 2.5;
+  for (const o of P.openings) { const w = P.walls.find(w => w.id === o.wall); if (!w || o.type === 'window') continue; const L = wallLen(w), ux = (w.x2 - w.x1) / L, uy = (w.y2 - w.y1) / L, cx = w.x1 + ux * o.pos, cy = w.y1 + uy * o.pos, h = Math.min(o.w, 1) / 2; x.beginPath(); x.moveTo(ox + (cx - ux * h) * s, oy + (cy - uy * h) * s); x.lineTo(ox + (cx + ux * h) * s, oy + (cy + uy * h) * s); x.stroke(); }
+  x.fillStyle = '#4a463f'; x.font = '600 9px Inter, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  for (const rm of roomsInfo.rooms) if (rm.name && rm.area * s * s > 900) x.fillText(rm.name.length > 14 ? rm.name.slice(0, 13) + '…' : rm.name, ox + rm.px * s, oy + rm.py * s);
+  if (pose.path?.length) { x.strokeStyle = '#b4432a'; x.setLineDash([3, 3]); x.lineWidth = 1.5; x.beginPath(); x.moveTo(ox + pose.x * s, oy + pose.z * s); for (const [px, pz] of pose.path) x.lineTo(ox + px * s, oy + pz * s); x.stroke(); x.setLineDash([]); }
+  const px = ox + pose.x * s, py = oy + pose.z * s, fx = -Math.sin(pose.yaw), fz = -Math.cos(pose.yaw), a = Math.atan2(fz, fx);
+  const g = x.createRadialGradient(px, py, 0, px, py, 26); g.addColorStop(0, 'rgba(180,67,42,.45)'); g.addColorStop(1, 'rgba(180,67,42,0)');
+  x.fillStyle = g; x.beginPath(); x.moveTo(px, py); x.arc(px, py, 26, a - 0.6, a + 0.6); x.closePath(); x.fill();
+  x.fillStyle = '#b4432a'; x.strokeStyle = '#fff'; x.lineWidth = 2; x.beginPath(); x.arc(px, py, 5, 0, 7); x.fill(); x.stroke();
+}
+function mmLoop(now) { requestAnimationFrame(mmLoop); if (current !== 'design' || $('#miniWrap').hidden || $('#miniWrap').classList.contains('small') || now - mmT < 60) return; mmT = now; drawMinimap(); }
+requestAnimationFrame(mmLoop);
+mm.addEventListener('pointerdown', e => {
+  if (!mmView || !viewer) return; e.preventDefault();
+  const r = mm.getBoundingClientRect(), wx = (e.clientX - r.left - mmView.ox) / mmView.s, wz = (e.clientY - r.top - mmView.oy) / mmView.s;
+  if (!viewer.walkTo(wx, wz)) toast('Can’t walk there.');
+});
+$('#mmToggle').onclick = () => { const w = $('#miniWrap'); w.classList.toggle('small'); $('#mmToggle').textContent = w.classList.contains('small') ? '+' : '–'; $('#mmToggle').setAttribute('aria-label', w.classList.contains('small') ? 'Show map' : 'Hide map'); };
+{
+  const joy = $('#joy'), knob = joy.querySelector('i'); let jid = null;
+  const move = e => { const r = joy.getBoundingClientRect(); let x = (e.clientX - r.left - r.width / 2) / (r.width / 2), y = (e.clientY - r.top - r.height / 2) / (r.height / 2); const m = Math.hypot(x, y); if (m > 1) { x /= m; y /= m; } knob.style.transform = `translate(${x * 35}px,${y * 35}px)`; viewer?.setStick(x, y); };
+  joy.addEventListener('pointerdown', e => { jid = e.pointerId; joy.setPointerCapture(jid); move(e); e.stopPropagation(); });
+  joy.addEventListener('pointermove', e => e.pointerId === jid && move(e));
+  const end = e => { if (e.pointerId !== jid) return; jid = null; knob.style.transform = ''; viewer?.setStick(0, 0); };
+  joy.addEventListener('pointerup', end); joy.addEventListener('pointercancel', end);
+}
+// ----- suggestions -----
+const ANCH = { sofa: 'bottom', tv_unit: 'top', bed: 'top', wardrobe: 'bottom', kitchen: 'tl', fridge: 'br', wc: 'bl', basin: 'tl', shower: 'tr', pooja: 'top', study_desk: 'right', bookshelf: 'bottom', dining: 'center', fan: 'center', ac: 'left', rug: 'center', coffee_table: 'center', side_table: 'tl', plant: 'tr', jhula: 'center', washer: 'tl', dresser: 'right', armchair: 'left' };
+const EXACT = new Set(['tv_unit', 'bed', 'pooja', 'fan', 'ac', 'rug', 'coffee_table', 'kitchen']);
+function windowsOfRoom(key) {
+  return P.openings.filter(o => { if (o.type !== 'window') return false; const w = P.walls.find(w => w.id === o.wall); if (!w) return false; const L = wallLen(w), ux = (w.x2 - w.x1) / L, uy = (w.y2 - w.y1) / L, cx = w.x1 + ux * o.pos, cy = w.y1 + uy * o.pos, d = w.t / 2 + 0.3; return roomKeyAt(cx - uy * d, cy + ux * d)?.key === key || roomKeyAt(cx + uy * d, cy - ux * d)?.key === key; });
+}
+function suggestionsFor(r) {
+  const t = roomType(r.name), have = new Set(P.furniture.filter(f => roomKeyAt(f.x, f.z)?.key === r.key).map(f => f.type)), out = [];
+  const need = { living: ['sofa', 'tv_unit', 'coffee_table', 'rug', 'fan', 'plant', 'ac'], bedroom: ['bed', 'wardrobe', 'side_table', 'fan', 'ac'], kids: ['bed', 'study_desk', 'wardrobe', 'fan'], kitchen: ['kitchen', 'fridge'], dining: ['dining', 'fan'], bath: ['wc', 'basin', 'shower'], pooja: ['pooja'], study: ['study_desk', 'bookshelf', 'fan'], balcony: ['plant', 'jhula'], utility: ['washer'], other: [] }[t] || [];
+  const opts = { bed: { size: t === 'kids' ? 'single' : /master/i.test(r.name) ? 'king' : 'queen' } };
+  for (const it of need) if (!have.has(it)) out.push({ label: '+ ' + CATALOG[it].name, act: () => { const f = placeIn(r, it, opts[it] || {}, ANCH[it] || 'center', EXACT.has(it)); if (f) { viewer.refreshFurniture(); changed('furniture'); } } });
+  const wins = windowsOfRoom(r.key).filter(o => !o.curtain || o.curtain === 'none');
+  if (wins.length && !['bath', 'kitchen', 'utility'].includes(t)) out.push({ label: '+ Curtains', act: () => { wins.forEach(o => o.curtain = '#e9dcc6'); rebuild(); changed('opening'); } });
+  const f = roomFinish(P, r.key);
+  const setR = patch => { P.finishes.rooms[r.key] = { ...(P.finishes.rooms[r.key] || {}), ...patch }; rebuild(); changed('finish'); };
+  if (f.ceiling === 'plain' && ['living', 'bedroom', 'dining'].includes(t)) out.push({ label: '+ False ceiling', act: () => setR({ ceiling: 'cove' }) });
+  if (['bedroom', 'kids'].includes(t) && !['wood', 'herringbone'].includes(f.floor)) out.push({ label: 'Try wooden floor', act: () => setR({ floor: 'wood', floorColor: FLOORS.wood.colors[1][0] }) });
+  if (t === 'living' && f.wallFinish === 'paint') out.push({ label: 'Try textured walls', act: () => setR({ wallFinish: 'texture' }) });
+  return out;
+}
+function renderIdeas(key) {
+  const r = roomsInfo.rooms.find(r => r.key === key), box = $('#ideas'); if (!r || !viewer || !['room', 'walk'].includes(viewer.mode)) { box.hidden = true; return; }
+  const list = suggestionsFor(r).slice(0, 4); box.innerHTML = '';
+  if (!list.length) { box.hidden = true; return; }
+  const b = document.createElement('b'); b.textContent = 'Ideas for ' + (r.name || 'this space'); box.append(b);
+  for (const sg of list) box.append(btn(sg.label, () => { sg.act(); toast('Added. Tap it to change size or colour.'); renderIdeas(key); if (selD?.kind === 'room') renderInspector(); }, 'chip'));
+  box.hidden = false;
+}
+// ----- design everything -----
+function designAll(style) {
+  pushHist();
+  for (const r of roomsInfo.rooms) { if (!r.name) continue; if (!P.furniture.some(f => roomKeyAt(f.x, f.z)?.key === r.key)) furnishRoom(r); }
+  applyPreset(style);
+  for (const r of roomsInfo.rooms) {
+    const t = roomType(r.name), cur = P.finishes.rooms[r.key] || {};
+    const ceiling = t === 'living' ? 'cove' : (t === 'bedroom' || t === 'kids') ? (['scandi', 'earthy'].includes(style) ? 'wood' : 'cove') : t === 'dining' ? 'coffered' : 'plain';
+    P.finishes.rooms[r.key] = { ...cur, ceiling };
+  }
+  for (const o of P.openings) if (o.type === 'window' && (!o.curtain || o.curtain === 'none') && PRESETS[style].curtain !== 'none') o.curtain = PRESETS[style].curtain;
+  roomsInfo = computeRooms(P); rebuild(); viewer.refreshFurniture(); changed('ai'); renderStyles();
+  dmDismissed = true; $('#designMe').hidden = true;
+  toast(`${PRESETS[style].name} design ready. Tap anything to change it, or pick a room below to see it inside.`, 4500);
+}
+function designModal() {
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div role="dialog" aria-modal="true" aria-label="Pick a style"><h2>Pick a style</h2><p class="muted small">Ghar3D will furnish every room and set walls, floors, ceilings, doors, windows and curtains. Undo with Ctrl+Z on the plan screen, or change anything by tapping it.</p><div class="presets">${Object.entries(PRESETS).map(([k, s]) => `<button class="preset" data-k="${k}"><span class="dots">${s.dots.map(c => `<i style="background:${c}"></i>`).join('')}</span><b>${esc(s.name)}</b><span>${esc(s.desc)}</span></button>`).join('')}</div><button class="btn" data-c>Cancel</button></div>`;
+  document.body.append(m);
+  m.querySelector('[data-c]').onclick = () => m.remove();
+  m.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { m.remove(); designAll(b.dataset.k); });
+}
+$('#designAll').onclick = designModal; $('#dmGo').onclick = designModal; $('#dmNo').onclick = () => { dmDismissed = true; $('#designMe').hidden = true; };
 function rebuild() { if (viewer) viewer.build(P, roomsInfo); }
 function enterDesign() {
   roomsInfo = computeRooms(P);
-  requestAnimationFrame(() => { ensureViewer().resize(); viewer.build(P, roomsInfo); viewer.resetView(); });
+  requestAnimationFrame(() => { ensureViewer().resize(); viewer.build(P, roomsInfo); setView('plan'); });
   selD = null; renderInspector(); renderCatalog(); renderStyles(); renderBudget(); renderVastu(); renderShare(); renderAIChips();
+  $('#hdBtn').setAttribute('aria-pressed', String(ensureViewer().hq));
 }
 function refreshDesign(what) {
   if (!viewer) return;
+  renderRoomBar();
   if (what !== 'furniture') rebuild(); else viewer.refreshFurniture();
   renderBudget(); renderVastu(); if (what !== 'furniture') renderStyles();
 }
-$$('[data-view]').forEach(b => b.onclick = () => ensureViewer().setMode(b.dataset.view));
-$('#cutBtn').onclick = e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', String(on)); viewer?.setCutaway(on); };
+function setView(v, opt) {
+  ensureViewer();
+  if (v === 'front' && !entrances().length) { toast('No main door found. Add a door on an outside wall in step 1.'); return; }
+  if (v === 'room') { hintSeen = true; viewer.setMode('room', opt); } else viewer.setMode(v);
+}
+$$('[data-view]').forEach(b => b.onclick = () => setView(b.dataset.view));
+$('#zoomIn').onclick = () => viewer?.zoom(1.4); $('#zoomOut').onclick = () => viewer?.zoom(1 / 1.4);
+$('#rtPrev').onclick = () => viewer.nextView(-1); $('#rtNext').onclick = () => viewer.nextView(1);
+$('#rtHome').onclick = () => setView('plan');
+$('#rtIn').onclick = () => { const e = entrances()[0]; const r = e && (roomKeyAt(e.x + 0.01, e.y - 0.5) || null); const first = roomsInfo.rooms.find(x => viewer && x.key && entranceRoom() === x.key) || roomOrder()[0]; if (first) setView('room', first.key); };
+function entranceRoom() {
+  const e = entrances()[0]; if (!e) return null; const w = P.walls.find(w => w.id === e.wall); if (!w) return null;
+  const L = wallLen(w), nx = -(w.y2 - w.y1) / L, ny = (w.x2 - w.x1) / L;
+  return (roomKeyAt(e.x + nx * 0.4, e.y + ny * 0.4) || roomKeyAt(e.x - nx * 0.4, e.y - ny * 0.4))?.key || null;
+}
+function roomOrder() {
+  const rank = { living: 0, dining: 1, kitchen: 2, bedroom: 3, kids: 4, study: 5, pooja: 6, bath: 7, balcony: 8, utility: 9, other: 10 };
+  return roomsInfo.rooms.slice().sort((a, b) => (a.name ? 0 : 1) - (b.name ? 0 : 1) || rank[roomType(a.name)] - rank[roomType(b.name)] || a.name.localeCompare(b.name));
+}
+function renderRoomBar() {
+  const list = $('#rbList'); if (!list) return; list.innerHTML = '';
+  const cur = viewer?.mode === 'room' ? viewer.focus : null;
+  const mk = (label, sub, active, fn) => { const b = document.createElement('button'); b.className = 'rb'; b.setAttribute('aria-current', String(active)); b.textContent = label; if (sub) { const s = document.createElement('small'); s.textContent = sub; b.append(s); } b.onclick = fn; list.append(b); return b; };
+  mk('Whole home', '3D floor plan', viewer?.mode === 'plan', () => setView('plan'));
+  let n = 0;
+  for (const r of roomOrder()) { const b = mk(r.name || `Space ${++n}`, sqft(r.area) + ' sq ft', cur === r.key, () => setView('room', r.key)); if (cur === r.key) requestAnimationFrame(() => b.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' })); }
+}
+function stepRoom(d) {
+  const order = roomOrder(); if (!order.length) return;
+  const i = order.findIndex(r => r.key === viewer?.focus);
+  const next = order[(i < 0 ? (d > 0 ? 0 : order.length - 1) : (i + d + order.length) % order.length)];
+  setView('room', next.key);
+}
+$('#rbPrev').onclick = () => stepRoom(-1); $('#rbNext').onclick = () => stepRoom(1);
 $('#eveBtn').onclick = e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', String(on)); viewer?.setEvening(on); };
-$('#resetBtn').onclick = () => viewer?.resetView();
+$('#hdBtn').onclick = e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', String(on)); viewer?.setHQ(on); toast(on ? 'Realistic lighting on. Turn it off if your phone feels slow.' : 'Realistic lighting off.'); };
+$('#photoBtn').onclick = () => { if (viewer) showPhoto(viewer.photo(1920, 1080), 'Your photo'); };
+let ptCtl = null;
+$('#ptBtn').onclick = async () => {
+  if (!viewer || ptCtl) return;
+  if (viewer.mode === 'plan' || viewer.mode === 'orbit') toast('Tip: realistic photos look best from inside a room. Making one of this view now.', 3500);
+  ptCtl = new AbortController(); $('#ptBusy').hidden = false; $('#ptBar').style.width = '0%'; $('#ptTxt').textContent = 'Getting the room ready…';
+  try {
+    const url = await viewer.pathTrace({ samples: 400, maxMs: 75000, signal: ptCtl.signal, onProgress: (f, n) => { $('#ptBar').style.width = Math.round(f * 100) + '%'; if (n) $('#ptTxt').textContent = `Tracing light… ${n} passes`; } });
+    if (url) showPhoto(url, 'Your realistic photo'); else toast('Stopped before the first pass. Try again and wait a few seconds.');
+  } catch (e) { console.error(e); toast('Realistic photo could not run on this device. Use Photo instead.', 4000); }
+  finally { $('#ptBusy').hidden = true; ptCtl = null; }
+};
+$('#ptStop').onclick = () => ptCtl?.abort();
+function showPhoto(url, heading) {
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div role="dialog" aria-modal="true" aria-label="Photo"><h2>${heading}</h2><img alt="Photo of your home" style="width:100%;border-radius:10px"><div class="row"><button class="btn primary" data-s>Download photo</button><button class="btn" data-c>Close</button></div></div>`;
+  m.querySelector('img').src = url; document.body.append(m);
+  m.querySelector('[data-c]').onclick = () => m.remove();
+  m.querySelector('[data-s]').onclick = async () => {
+    if (!caps.downloads) { toast('Downloads are not available in this view.'); return; }
+    try { const blob = await (await fetch(url)).blob(); await caps.downloads.save({ filename: `${safeName(P.name)}-${viewer.mode === 'room' ? 'room' : 'plan'}.jpg`, data: blob }); toast('Photo saved.'); }
+    catch (e) { if (e?.code !== 'declined') toast('The photo could not be saved here.'); }
+  };
+};
 $('#selRot').onclick = () => rotateItem(); $('#selDel').onclick = () => removeItem();
+$('#selX').onclick = () => viewer?.select(null);
+$('#selMove').onclick = () => { const on = !viewer.moveMode; viewer.setMoveMode(on); $('#selMove').setAttribute('aria-pressed', String(on)); if (on) toast('Drag the item to move it. Tap Move again to look around.'); };
 $('#placeRot').onclick = () => viewer?.rotateGhost(); $('#placeCancel').onclick = () => viewer?.setPlacing(null);
 window.addEventListener('keydown', e => {
   if (current !== 'design' || e.target.closest('input,textarea,select')) return;
   const k = e.key.toLowerCase();
   if (selD?.kind === 'item' && (k === 'delete' || k === 'backspace')) { removeItem(); e.preventDefault(); }
   if (selD?.kind === 'item' && k === 'r') rotateItem();
-  if (k === 'escape' && selD) viewer.select(null);
+  if (k === 'escape') { if (selD) viewer.select(null); else if (viewer?.mode === 'room') setView('plan'); }
+  if (k === ']' || k === 'pagedown') stepRoom(1); if (k === '[' || k === 'pageup') stepRoom(-1);
 });
-{
-  const joy = $('#joy'), knob = joy.querySelector('i'); let jid = null;
-  const move = e => { const r = joy.getBoundingClientRect(); let x = (e.clientX - r.left - r.width / 2) / (r.width / 2), y = (e.clientY - r.top - r.height / 2) / (r.height / 2); const m = Math.hypot(x, y); if (m > 1) { x /= m; y /= m; } knob.style.transform = `translate(${x * 35}px,${y * 35}px)`; viewer?.setWalkMove(x, y); };
-  joy.addEventListener('pointerdown', e => { jid = e.pointerId; joy.setPointerCapture(jid); move(e); e.stopPropagation(); });
-  joy.addEventListener('pointermove', e => e.pointerId === jid && move(e));
-  const end = e => { if (e.pointerId !== jid) return; jid = null; knob.style.transform = ''; viewer?.setWalkMove(0, 0); };
-  joy.addEventListener('pointerup', end); joy.addEventListener('pointercancel', end);
-}
 function showTab(name) {
   $$('[data-tab]').forEach(x => x.setAttribute('aria-selected', String(x.dataset.tab === name)));
   $$('[data-pane]').forEach(p => p.hidden = p.dataset.pane !== name);
@@ -750,13 +924,38 @@ function choiceRow(list, value, onPick) {
   for (const [v, n] of list) { const b = document.createElement('button'); b.type = 'button'; b.textContent = n; b.setAttribute('aria-pressed', String(String(value) === String(v))); b.onclick = () => onPick(v); d.append(b); }
   return d;
 }
+function texRow(list, value, onPick) {
+  const d = document.createElement('div'); d.className = 'texrow';
+  for (const [v, n, img] of list) { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-pressed', String(String(value).toLowerCase() === String(v).toLowerCase())); const i = document.createElement('img'); i.src = img; i.alt = ''; const s = document.createElement('span'); s.textContent = n; b.append(i, s); b.onclick = () => onPick(v); d.append(b); }
+  return d;
+}
+const ftin = m => { const t = Math.round(m / 0.0254); return `${Math.floor(t / 12)} ft ${t % 12} in`; };
+// slider for a size: moves the item live, saves when let go
+function rangeRow(d, o, f, title, price, c) {
+  const w = document.createElement('div'); w.className = 'rng';
+  const cur = +(o[d.k] ?? d.get(o)), r = document.createElement('input'); r.type = 'range'; r.min = d.min; r.max = d.max; r.step = d.step; r.value = cur; r.setAttribute('aria-label', d.label);
+  const n = document.createElement('input'); n.type = 'number'; n.min = d.min; n.max = d.max; n.step = d.step; n.value = cur.toFixed(2); n.setAttribute('aria-label', d.label + ' in metres');
+  const l = document.createElement('span'); l.className = 'muted small'; l.textContent = 'm · ' + ftin(cur);
+  let raf = 0;
+  const apply = (v, commit) => {
+    v = Math.max(d.min, Math.min(d.max, +v || cur)); r.value = v; n.value = v.toFixed(2); l.textContent = 'm · ' + ftin(v);
+    f.o = { ...itemOpts(f.type, f.o), [d.k]: +v.toFixed(2) }; const oo = itemOpts(f.type, f.o);
+    title.textContent = c.label ? c.label(oo) : c.name; price.textContent = inr(c.price(oo)); $('#selTxt').textContent = title.textContent;
+    cancelAnimationFrame(raf); raf = requestAnimationFrame(() => viewer.refreshFurniture());
+    if (commit) changed('furniture');
+  };
+  r.oninput = () => apply(r.value, false); r.onchange = () => apply(r.value, true); n.onchange = () => apply(n.value, true);
+  w.append(r, n, l); return w;
+}
 function optBlock(label, el) { const w = document.createElement('div'); w.className = 'opt'; const s = document.createElement('span'); s.textContent = label; w.append(s, el); return w; }
 function btn(text, fn, cls = 'btn small') { const b = document.createElement('button'); b.type = 'button'; b.className = cls; b.textContent = text; b.onclick = fn; return b; }
 
 // ----- inspector -----
+// on phones the selection / placing bar sits at the bottom, so lift the joystick and map above it
+function syncBars() { document.body.classList.toggle('bar-on', !$('#selBar').hidden || !$('#placeBar').hidden); }
 function renderInspector() {
   const box = $('#insp'); box.innerHTML = '';
-  $('#selBar').hidden = selD?.kind !== 'item';
+  $('#selBar').hidden = selD?.kind !== 'item'; syncBars();
   if (!selD) { box.hidden = true; return; }
   box.hidden = false;
   const h = document.createElement('h3'); const title = document.createElement('span'); const price = document.createElement('span'); price.className = 'price'; h.append(title, price); box.append(h);
@@ -766,14 +965,17 @@ function renderInspector() {
     title.textContent = c.label ? c.label(o) : c.name; price.textContent = inr(c.price(o));
     $('#selTxt').textContent = title.textContent;
     for (const d of c.opts) {
-      const set = v => { f.o = { ...itemOpts(f.type, f.o), [d.k]: v }; viewer.refreshFurniture(); changed('furniture'); renderInspector(); };
+      if (d.when && !d.when(o)) continue;
+      const set = v => { const n = { ...itemOpts(f.type, f.o), [d.k]: v }; for (const r of d.resets || []) delete n[r]; f.o = n; viewer.refreshFurniture(); changed('furniture'); renderInspector(); };
+      if (d.type === 'range') { box.append(optBlock(d.label, rangeRow(d, o, f, title, price, c))); continue; }
+      if (d.type === 'choice' && d.thumb) { box.append(optBlock(d.label, texRow(d.choices.map(([v, n]) => [v, n, itemThumb(f.type, itemOpts(f.type, { ...o, [d.k]: v }))]), o[d.k], set))); continue; }
       box.append(optBlock(d.label, d.type === 'color' ? swatchRow(d.swatches, o[d.k], set) : choiceRow(d.choices, o[d.k], set)));
     }
     const r = roomKeyAt(f.x, f.z);
     const row = document.createElement('div'); row.className = 'row';
     row.append(btn('Rotate 90°', () => rotateItem()), btn('Duplicate', () => { const n = { ...JSON.parse(JSON.stringify(f)), id: uid(), x: f.x + 0.5, z: f.z + 0.5 }; P.furniture.push(n); viewer.refreshFurniture(); viewer.select({ kind: 'item', id: n.id }); changed('furniture'); }), btn('Remove', () => removeItem()));
     box.append(row);
-    if (r?.name) { const p = document.createElement('p'); p.className = 'muted small'; p.textContent = 'In ' + r.name + '. Drag it in the 3D view to move it.'; box.append(p); }
+    if (r?.name) { const p = document.createElement('p'); p.className = 'muted small'; p.textContent = 'In ' + r.name + '. To move it, press and hold on it, then drag (or tap Move). A normal drag just looks around.'; box.append(p); }
   } else if (selD.kind === 'room') {
     const r = roomsInfo.rooms.find(r => r.key === selD.id); if (!r) { selD = null; return renderInspector(); }
     const fin = roomFinish(P, r.key), set = patch => { P.finishes.rooms[r.key] = { ...(P.finishes.rooms[r.key] || {}), ...patch }; rebuild(); changed('finish'); renderInspector(); };
@@ -781,37 +983,80 @@ function renderInspector() {
     const nm = document.createElement('input'); nm.type = 'text'; nm.maxLength = 40; nm.value = r.name; nm.placeholder = 'Name this room'; nm.setAttribute('aria-label', 'Room name');
     nm.onchange = () => { const v = nm.value.trim().slice(0, 40); if (!v) return; const l = P.labels.find(l => l.id === r.key); if (l) l.name = v; else { const id = uid(); P.labels.push({ id, name: v, x: r.px, y: r.py }); if (P.finishes.rooms[r.key]) { P.finishes.rooms[id] = P.finishes.rooms[r.key]; delete P.finishes.rooms[r.key]; } selD = { kind: 'room', id }; } changed('label'); renderInspector(); };
     box.append(optBlock('Room name', nm));
-    box.append(optBlock('Floor', choiceRow(Object.entries(FLOORS).map(([k, v]) => [k, v.name]), fin.floor, v => set({ floor: v, floorColor: FLOORS[v].colors[0][0] }))));
-    box.append(optBlock('Floor colour', swatchRow(FLOORS[fin.floor].colors, fin.floorColor, v => set({ floorColor: v }))));
+    box.append(optBlock('Floor', texRow(Object.entries(FLOORS).map(([k, v]) => [k, v.name, texturePreview('floor', k, k === fin.floor ? fin.floorColor : v.colors[0][0])]), fin.floor, v => set({ floor: v, floorColor: FLOORS[v].colors[0][0] }))));
+    box.append(optBlock('Floor colour', texRow(FLOORS[fin.floor].colors.map(([c, n]) => [c, n, texturePreview('floor', fin.floor, c)]), fin.floorColor, v => set({ floorColor: v }))));
     if (['vitrified', 'marble', 'granite', 'kota'].includes(fin.floor)) box.append(optBlock('Tile size', choiceRow([['0.6', '2×2 ft'], ['1.2', '4×4 ft'], ['0.3', '1×1 ft']], String(fin.tile), v => set({ tile: +v }))));
-    box.append(optBlock('Wall finish', choiceRow(Object.entries(WALL_FINISHES).map(([k, v]) => [k, v.name]), fin.wallFinish, v => set({ wallFinish: v }))));
+    box.append(optBlock('Wall finish', texRow(Object.entries(WALL_FINISHES).map(([k, v]) => [k, v.name, texturePreview('wall', k, fin.wall)]), fin.wallFinish, v => set({ wallFinish: v }))));
     box.append(optBlock('Wall colour', swatchRow(PAINTS, fin.wall, v => set({ wall: v }))));
+    box.append(optBlock('Ceiling', choiceRow(Object.entries(CEILINGS).map(([k, v]) => [k, v.name]), fin.ceiling, v => set({ ceiling: v }))));
+    box.append(optBlock('Ceiling colour', swatchRow([['#f7f5f1', 'White'], ['#efe3cf', 'Cream'], ['#d9d4cb', 'Light grey'], ['#c9a072', 'Wood tone'], ['#2b2a28', 'Black']], fin.ceilColor, v => set({ ceilColor: v }))));
+    if (viewer.mode === 'plan' || viewer.mode === 'orbit') { const p = document.createElement('p'); p.className = 'muted small'; p.textContent = 'Ceilings show when you step inside the room or walk.'; box.append(p); }
+    const sg = suggestionsFor(r);
+    if (sg.length) { const q = document.createElement('div'); q.className = 'quick'; for (const x of sg) q.append(btn(x.label, () => { x.act(); renderInspector(); renderIdeas(r.key); }, 'chip')); box.insertBefore(optBlock('Suggestions for this room', q), box.children[2]); }
+    if (viewer.mode !== 'room' || viewer.focus !== r.key) box.insertBefore(btn('Step inside this room', () => setView('room', r.key), 'btn small primary'), box.children[1]);
+    const inRoom = P.furniture.filter(f => roomKeyAt(f.x, f.z)?.key === r.key);
+    const il = document.createElement('div'); il.className = 'quick';
+    for (const f of inRoom) { const c = CATALOG[f.type]; il.append(btn(c.label ? c.label(itemOpts(f.type, f.o)) : c.name, () => viewer.select({ kind: 'item', id: f.id }), 'chip')); }
+    if (!inRoom.length) { const p = document.createElement('span'); p.className = 'muted small'; p.textContent = 'Nothing here yet.'; il.append(p); }
+    box.append(optBlock('In this room — tap to change', il));
+    const QUICK = { living: ['sofa', 'armchair', 'tv_unit', 'coffee_table', 'rug', 'bookshelf', 'plant', 'floor_lamp', 'jhula', 'fan', 'ac'], dining: ['dining', 'fan', 'plant'], kitchen: ['kitchen', 'fridge', 'washer', 'dining'], bedroom: ['bed', 'wardrobe', 'side_table', 'dresser', 'study_desk', 'tv_unit', 'fan', 'ac'], kids: ['bed', 'study_desk', 'wardrobe', 'bookshelf', 'fan', 'ac'], bath: ['wc', 'basin', 'shower', 'washer'], pooja: ['pooja', 'plant'], study: ['study_desk', 'bookshelf', 'fan', 'ac'], balcony: ['plant', 'jhula'], utility: ['washer', 'shoe_rack'], other: ['plant', 'shoe_rack', 'fan'] };
+    const qa = document.createElement('div'); qa.className = 'quick';
+    for (const t of QUICK[roomType(r.name)] || QUICK.other) qa.append(btn('+ ' + CATALOG[t].name, () => { const f = placeIn(r, t, {}, 'center'); if (f) { viewer.refreshFurniture(); changed('furniture'); viewer.select({ kind: 'item', id: f.id }); toast('Added. Drag it to move, or change it in the panel.'); } }, 'chip'));
+    box.append(optBlock('Add to this room', qa));
     const row = document.createElement('div'); row.className = 'row';
     row.append(btn('Use this floor everywhere', () => { for (const x of roomsInfo.rooms) P.finishes.rooms[x.key] = { ...(P.finishes.rooms[x.key] || {}), floor: fin.floor, floorColor: fin.floorColor, tile: fin.tile }; rebuild(); changed('finish'); toast('Floor applied to every room.'); }),
       btn('Use these walls everywhere', () => { for (const x of roomsInfo.rooms) P.finishes.rooms[x.key] = { ...(P.finishes.rooms[x.key] || {}), wall: fin.wall, wallFinish: fin.wallFinish }; rebuild(); changed('finish'); toast('Walls applied to every room.'); }));
     box.append(row);
   } else if (selD.kind === 'opening') {
     const o = P.openings.find(o => o.id === selD.id); if (!o) { selD = null; return renderInspector(); }
+    const H = P.wallH || 3, wl = P.walls.find(w => w.id === o.wall), maxW = wl ? Math.max(0.5, wallLen(wl) - 0.1) : 3;
     const set = patch => { Object.assign(o, patch); rebuild(); changed('opening'); renderInspector(); };
-    title.textContent = o.type === 'door' ? 'Door' : o.type === 'window' ? 'Window' : 'Open gap';
-    box.append(optBlock('Type', choiceRow([['door', 'Door'], ['window', 'Window'], ['opening', 'Open gap']], o.type, v => set({ type: v, style: v === 'door' ? 'panel' : v === 'window' ? 'sliding' : undefined }))));
-    if (o.type === 'door') {
-      const style = o.style || 'flush'; price.textContent = inr(OPENING_PRICES.door[style] || 12000);
-      box.append(optBlock('Style', choiceRow(DOOR_STYLES, style, v => set({ style: v, w: v === 'main' || v === 'french' ? Math.max(o.w, 1.2) : o.w }))));
-      box.append(optBlock('Finish', swatchRow([...WOOD, ['#2f4a6b', 'Indigo'], ['#2f6b55', 'Green']], o.finish || (style === 'main' ? '#5b3a29' : '#8a5a3c'), v => set({ finish: v }))));
-    } else if (o.type === 'window') {
-      const style = o.style || 'sliding'; price.textContent = inr((OPENING_PRICES.window[style] || 12000) + (o.grill && o.grill !== 'none' ? OPENING_PRICES.grill : 0) + (o.curtain && o.curtain !== 'none' ? OPENING_PRICES.curtain : 0));
-      box.append(optBlock('Style', choiceRow(WINDOW_STYLES, style, v => set({ style: v }))));
-      box.append(optBlock('Frame', swatchRow(FRAME, o.frame || '#2b2a28', v => set({ frame: v }))));
-      box.append(optBlock('Safety grill', choiceRow(GRILLS, o.grill || 'none', v => set({ grill: v }))));
-      box.append(optBlock('Curtains', swatchRow(CURTAIN, o.curtain || 'none', v => set({ curtain: v }))));
-      if (style !== 'french') box.append(optBlock('Sill height', choiceRow([['0.6', '0.6 m'], ['0.9', '0.9 m'], ['1.2', '1.2 m'], ['1.5', '1.5 m (high)']], String(o.sill ?? 0.9), v => set({ sill: +v }))));
+    const isD = o.type === 'door', isW = o.type === 'window';
+    title.textContent = isD ? 'Door' : isW ? 'Window' : 'Open gap'; price.textContent = inr(openingPrice(o, H));
+    box.append(optBlock('Type', choiceRow([['door', 'Door'], ['window', 'Window'], ['opening', 'Open gap']], o.type, v => set({ type: v, style: v === 'door' ? 'panel' : v === 'window' ? 'sliding' : undefined, sill: undefined, top: undefined }))));
+    const pics = (list, cur) => texRow(list.map(([v, n]) => [v, n, openingThumb(o.type, { ...o, style: v, sill: undefined, top: undefined })]), cur, v => set({ style: v, sill: undefined, top: undefined }));
+    if (isD) {
+      const style = o.style || 'flush';
+      box.append(optBlock('Design', pics(DOOR_STYLES, style)));
+      box.append(optBlock('Finish', swatchRow([...WOOD, ['#2f4a6b', 'Indigo'], ['#2f6b55', 'Green'], ['#c4572e', 'Terracotta'], ['#f2f0ec', 'White']], o.finish || (style === 'main' || style === 'jaali' ? '#5b3a29' : '#8a5a3c'), v => set({ finish: v }))));
+      if (['glass', 'french', 'sliding', 'bifold'].includes(style)) box.append(optBlock('Glass', choiceRow(GLASS, o.glass || 'clear', v => set({ glass: v }))));
+      box.append(optBlock('Opens', choiceRow([['0', 'Hinge on the left'], ['1', 'Hinge on the right']], o.flip ? '1' : '0', v => set({ flip: v === '1' }))));
+      box.append(optBlock('Swings', choiceRow([['a', 'This side'], ['b', 'Other side']], o.swing || 'a', v => set({ swing: v }))));
+    } else if (isW) {
+      const style = o.style || 'sliding';
+      box.append(optBlock('Design', pics(WINDOW_STYLES, style)));
+      box.append(optBlock('Size', choiceRow([['s', 'Small'], ['m', 'Standard'], ['l', 'Large'], ['f', 'Floor to ceiling']], '', v => {
+        const p = ({ s: { w: 0.6, sill: 1.5, top: 2.1 }, m: { w: 1.2, sill: 0.9, top: 2.1 }, l: { w: 1.8, sill: 0.6, top: 2.1 }, f: { w: Math.max(o.w, 1.5), sill: 0, top: H - 0.15 } })[v];
+        set({ ...p, w: Math.min(p.w, maxW) });
+      })));
+      box.append(optBlock('Frame', swatchRow([...FRAME, ['#c9ccce', 'Aluminium'], ['#5b3a29', 'Walnut']], o.frame || '#2b2a28', v => set({ frame: v }))));
+      if (style === 'jaali') box.append(optBlock('Jaali pattern', choiceRow(JAALI, o.pattern || 'star', v => set({ pattern: v }))));
+      else {
+        box.append(optBlock('Glass', choiceRow(GLASS, o.glass || (style === 'louver' || style === 'ventilator' ? 'frosted' : 'clear'), v => set({ glass: v }))));
+        box.append(optBlock('Safety grill', choiceRow(GRILLS, o.grill || 'none', v => set({ grill: v }))));
+        box.append(optBlock('Mosquito net', choiceRow([['0', 'No'], ['1', 'Yes']], o.net ? '1' : '0', v => set({ net: v === '1' }))));
+      }
+      box.append(optBlock('Curtains / blinds colour', swatchRow(CURTAIN, o.curtain || 'none', v => set({ curtain: v }))));
+      if (o.curtain && o.curtain !== 'none') box.append(optBlock('Cover', choiceRow(COVERS, o.cover || 'curtain', v => set({ cover: v }))));
     }
-    const wi = document.createElement('input'); wi.type = 'number'; wi.step = '0.05'; wi.min = '0.5'; wi.value = o.w;
-    wi.onchange = () => { const w = P.walls.find(w => w.id === o.wall); const v = Math.max(0.5, Math.min(+wi.value || o.w, w ? wallLen(w) - 0.1 : 3)); set({ w: +v.toFixed(2) }); };
-    box.append(optBlock('Width (m)', wi));
+    // sizes: width for all; height for doors and windows; sill for windows
+    const span = openingSpan(o, H);
+    const slider = (label, k, min, max, cur, apply) => {
+      const fake = { k, label, min, max, step: 0.05, get: () => cur };
+      const w = document.createElement('div'); w.className = 'rng';
+      const r = document.createElement('input'); r.type = 'range'; r.min = min; r.max = max; r.step = 0.05; r.value = cur; r.setAttribute('aria-label', label);
+      const n = document.createElement('input'); n.type = 'number'; n.min = min; n.max = max; n.step = 0.05; n.value = cur.toFixed(2); n.setAttribute('aria-label', label + ' in metres');
+      const l = document.createElement('span'); l.className = 'muted small'; l.textContent = 'm · ' + ftin(cur);
+      let raf = 0;
+      const go = (v, commit) => { v = Math.max(min, Math.min(max, +v || cur)); r.value = v; n.value = v.toFixed(2); l.textContent = 'm · ' + ftin(v); apply(+v.toFixed(2)); price.textContent = inr(openingPrice(o, H)); cancelAnimationFrame(raf); raf = requestAnimationFrame(rebuild); if (commit) { changed('opening'); } };
+      r.oninput = () => go(r.value, false); r.onchange = () => go(r.value, true); n.onchange = () => go(n.value, true);
+      w.append(r, n, l); return optBlock(label, w);
+    };
+    box.append(slider('Width', 'w', 0.4, maxW, Math.min(o.w, maxW), v => { o.w = v; o.userW = true; }));
+    if (isD || isW) box.append(slider(isW ? 'Top of window from floor' : 'Height', 'top', isD ? 1.9 : 0.6, H - 0.05, span.top, v => { o.top = v; if (isW && (o.sill ?? span.sill) > v - 0.2) o.sill = Math.max(0, v - 0.2); }));
+    if (isW) box.append(slider('Sill height from floor', 'sill', 0, Math.max(0.2, span.top - 0.2), span.sill, v => { o.sill = v; }));
     const row = document.createElement('div'); row.className = 'row';
-    if (o.type !== 'opening') row.append(btn(`Same for all ${o.type}s`, () => { for (const x of P.openings) if (x.type === o.type && x !== o) { x.style = o.style === 'main' ? x.style : o.style; x.finish = o.finish; x.frame = o.frame; x.grill = o.grill; x.curtain = o.curtain; if (o.sill != null && o.style !== 'french') x.sill = o.sill; } rebuild(); changed('opening'); toast(`Applied to every ${o.type}.`); }));
+    if (o.type !== 'opening') row.append(btn(`Same for all ${o.type}s`, () => { for (const x of P.openings) if (x.type === o.type && x !== o) { if (!(isD && (o.style === 'main' || o.style === 'jaali'))) x.style = o.style; for (const k of ['finish', 'frame', 'grill', 'curtain', 'cover', 'glass', 'net', 'pattern']) x[k] = o[k]; if (isW) { x.sill = o.sill; x.top = o.top; } } rebuild(); changed('opening'); toast(`Applied to every ${o.type}.`); }));
     row.append(btn('Remove', () => { P.openings = P.openings.filter(x => x !== o); selD = null; rebuild(); changed('opening'); renderInspector(); }));
     box.append(row);
   } else if (selD.kind === 'exterior') {
@@ -828,7 +1073,11 @@ function removeItem() { if (selD?.kind !== 'item') return; P.furniture = P.furni
 function renderCatalog() {
   const groups = {};
   for (const [k, c] of Object.entries(CATALOG)) (groups[c.group] ||= []).push([k, c]);
-  $('#catalog').innerHTML = Object.entries(groups).map(([g, items]) => `<h3 style="margin-top:6px">${esc(g)}</h3><div class="items">${items.map(([k, c]) => `<button class="item" data-item="${k}" aria-pressed="false"><b>${esc(c.name)}</b><span>from ${inr(Math.min(...(c.opts.find(o => o.type === 'choice')?.choices.map(([v]) => c.price({ ...itemOpts(k), [c.opts.find(o => o.type === 'choice').k]: v })) || [c.price(itemOpts(k))])))}</span></button>`).join('')}</div>`).join('');
+  $('#catalog').innerHTML = Object.entries(groups).map(([g, items]) => `<h3 style="margin-top:6px">${esc(g)}</h3><div class="items">${items.map(([k, c]) => `<button class="item" data-item="${k}" aria-pressed="false"><img alt="" data-th="${k}" hidden><b>${esc(c.name)}</b><span>from ${inr(Math.min(...(c.opts.find(o => o.type === 'choice')?.choices.map(([v]) => c.price({ ...itemOpts(k), [c.opts.find(o => o.type === 'choice').k]: v })) || [c.price(itemOpts(k))])))}</span></button>`).join('')}</div>`).join('');
+  // fill in item pictures a few at a time so the panel opens instantly
+  const imgs = $$('#catalog img[data-th]'); let i = 0;
+  const step = () => { const t0 = performance.now(); while (i < imgs.length && performance.now() - t0 < 30) { const im = imgs[i++], u = itemThumb(im.dataset.th, itemOpts(im.dataset.th)); if (u) { im.src = u; im.hidden = false; } } if (i < imgs.length) setTimeout(step, 16); };
+  setTimeout(step, 300);
   $$('#catalog .item').forEach(b => b.onclick = () => { viewer.setPlacing(b.dataset.item, itemOpts(b.dataset.item)); toast('Now click the floor where it should go. R rotates it.'); });
 }
 function footprint(f) { const [w, d] = CATALOG[f.type]?.size(itemOpts(f.type, f.o)) || [0.5, 0.5]; const q = Math.round(((f.rot || 0) / (Math.PI / 2))) % 2; return q ? [d, w] : [w, d]; }
@@ -879,7 +1128,7 @@ function furnishRoom(r) {
     const size = t === 'kids' ? 'single' : rc.w >= 3.6 && /master/i.test(r.name) ? 'king' : rc.w >= 3.2 ? 'queen' : 'double';
     const bed = placeIn(r, 'bed', { size }, 'top', true);
     const bw = CATALOG.bed.size({ size })[0];
-    if (bed && rc.w > bw + 1.1) { P.furniture.push({ id: uid(), type: 'side_table', x: bed.x - bw / 2 - 0.3, z: rc.y + 0.3, rot: 0, o: itemOpts('side_table') }); }
+    if (bed && rc.w > bw + 1.1) for (const sd of [-1, 1]) P.furniture.push({ id: uid(), type: 'nightstand', x: bed.x + sd * (bw / 2 + 0.3), z: rc.y + 0.25, rot: 0, o: itemOpts('nightstand') });
     placeIn(r, 'wardrobe', { width: rc.w > 3.4 ? '2.4' : rc.w > 2.6 ? '1.8' : '1.2' }, 'bottom');
     if (t === 'kids') placeIn(r, 'study_desk', {}, 'right'); else if (rc.h > 3.6) placeIn(r, 'dresser', {}, 'right');
     placeIn(r, 'fan', {}, 'center', true); placeIn(r, 'ac', { ton: '1.5' }, 'left', true);
@@ -907,12 +1156,13 @@ $('#clearFurn').onclick = async () => { if (!P.furniture.length) return; if (!(a
 const PAINTS = [['#efe8dc', 'Ivory'], ['#ffffff', 'Brilliant white'], ['#e6d3b8', 'Sand'], ['#cfd8c4', 'Sage'], ['#cfdde6', 'Sky'], ['#ecd2cc', 'Blush'], ['#d08a6c', 'Terracotta'], ['#8f9399', 'Slate grey'], ['#7c4f63', 'Plum'], ['#2f4a6b', 'Indigo'], ['#e6c27a', 'Haldi yellow'], ['#2f4a3f', 'Bottle green']];
 const EXT_PAINTS = [['#e9e2d6', 'Cream'], ['#ffffff', 'White'], ['#d9c3a6', 'Sandstone'], ['#c98a6a', 'Terracotta'], ['#b9b5ae', 'Grey'], ['#e8d9c0', 'Beige'], ['#cfd8c4', 'Sage']];
 const PRESETS = {
-  modern: { name: 'Modern', desc: 'Greys, black frames, wood floors', dots: ['#eceae6', '#8f9399', '#2b2a28', '#9a8c7d'], walls: { _: ['#eceae6', 'paint'], living: ['#8f9399', 'texture'] }, floors: { _: ['vitrified', '#e9e4dc'], bedroom: ['wood', '#9a8c7d'], kids: ['wood', '#9a8c7d'], bath: ['vitrified', '#b9b5ae'], kitchen: ['vitrified', '#b9b5ae'] }, fabric: '#8a8d90', wood: '#2b2a28', sheet: '#f1eee8', cab: '#2b2a28', top: 'quartz', appl: '#2b2b2b', door: ['flush', '#7d7f82'], win: ['sliding', '#2b2a28', 'none'], curtain: '#e9dcc6', ext: '#e8e6e1' },
-  indian: { name: 'Indian contemporary', desc: 'Warm teak, marble, terracotta accents', dots: ['#efe3cf', '#c4572e', '#8a5a3c', '#e8d9c0'], walls: { _: ['#efe3cf', 'paint'], living: ['#c4572e', 'texture'], pooja: ['#e6c27a', 'paint'] }, floors: { _: ['vitrified', '#c9ae8c'], living: ['marble', '#e8d9c0'], pooja: ['marble', '#f3f1ed'], bedroom: ['wood', '#a8754a'], kitchen: ['granite', '#4a4643'] }, fabric: '#c99a2e', wood: '#8a5a3c', sheet: '#e9c9a3', cab: '#8a5a3c', top: 'granite', appl: '#c9ccce', door: ['panel', '#8a5a3c'], win: ['casement', '#8a5a3c', 'decor'], curtain: '#a65a3f', ext: '#efe0c4' },
-  royal: { name: 'Royal heritage', desc: 'Marble, plum wallpaper, walnut', dots: ['#e8d9c0', '#7c4f63', '#5b3a29', '#d6b44a'], walls: { _: ['#e8d9c0', 'paint'], living: ['#7c4f63', 'wallpaper'], bedroom: ['#d9c3b3', 'wallpaper'] }, floors: { _: ['marble', '#f3f1ed'], bedroom: ['marble', '#e8d9c0'], bath: ['marble', '#2c2a2a'] }, fabric: '#7c4f63', wood: '#5b3a29', sheet: '#d6b44a', cab: '#5b3a29', top: 'marble', appl: '#c9ccce', door: ['panel', '#5b3a29'], win: ['french', '#5b3a29', 'none'], curtain: '#7c4f63', ext: '#e8d9c0' },
-  scandi: { name: 'Scandinavian', desc: 'Light oak, white, soft sage', dots: ['#f4f2ee', '#cfd8c4', '#c49a6c', '#c7d6e6'], walls: { _: ['#f4f2ee', 'paint'], living: ['#cfd8c4', 'paint'] }, floors: { _: ['wood', '#c9a072'], bath: ['vitrified', '#f4f4f2'], kitchen: ['vitrified', '#f4f4f2'] }, fabric: '#d8c7ad', wood: '#c49a6c', sheet: '#c7d6e6', cab: '#ece8e1', top: 'quartz', appl: '#f2f2f2', door: ['flush', '#ece8e1'], win: ['casement', '#f2f0ec', 'none'], curtain: '#e9dcc6', ext: '#f4f2ee' },
-  minimal: { name: 'Minimal white', desc: 'All white, marble, no clutter', dots: ['#ffffff', '#f3f1ed', '#ece8e1', '#d8c7ad'], walls: { _: ['#ffffff', 'paint'] }, floors: { _: ['marble', '#f3f1ed'] }, fabric: '#d8c7ad', wood: '#ece8e1', sheet: '#f1eee8', cab: '#ece8e1', top: 'quartz', appl: '#f2f2f2', door: ['flush', '#ece8e1'], win: ['sliding', '#f2f0ec', 'none'], curtain: 'none', ext: '#ffffff' },
-  earthy: { name: 'Earthy rustic', desc: 'Brick, Kota stone, deep green', dots: ['#e6d3b8', '#c4572e', '#2f4a3f', '#a59a85'], walls: { _: ['#e6d3b8', 'texture'], living: ['#c4572e', 'brick'] }, floors: { _: ['kota', '#a59a85'], bedroom: ['wood', '#5e3d2a'], kitchen: ['cement', '#b9b6b0'] }, fabric: '#a65a3f', wood: '#5b3a29', sheet: '#9fb79a', cab: '#2f4a3f', top: 'granite', appl: '#c9ccce', door: ['panel', '#5b3a29'], win: ['casement', '#5b3a29', 'bars'], curtain: '#9fb79a', ext: '#d9c3a6' },
+  warm: { name: 'Warm modern', desc: 'Oak herringbone, olive velvet, cognac leather', dots: ['#efe7dc', '#5d6040', '#a0612f', '#b98a5e'], walls: { _: ['#efe7dc', 'paint'], living: ['#e6dccd', 'texture'] }, floors: { _: ['herringbone', '#c8a47e'], bath: ['vitrified', '#e9e4dc'], kitchen: ['herringbone', '#c8a47e'] }, fabric: '#5d6040', wood: '#5e3d2a', sheet: '#efe6d6', cab: '#ece8e1', top: 'marble', appl: '#c9ccce', door: ['flush', '#8a5a3c'], win: ['casement', '#2b2a28', 'none'], curtain: '#e9dcc6', ext: '#ece6dc', items: { sofa: { style: 'modern' }, armchair: { style: 'accent', color: '#a0612f' }, bed: { style: 'upholstered', head: '#d8c7ad' }, rug: { pattern: 'abstract', color: '#2b2a28' }, dining: { top: 'wood', chairs: 'cushion', color: '#efe6d6' }, coffee_table: { shape: 'rect' }, tv_unit: { mount: 'floating' }, wardrobe: { kind: 'sliding' } } },
+  modern: { name: 'Modern', desc: 'Greys, black frames, wood floors', dots: ['#eceae6', '#8f9399', '#2b2a28', '#9a8c7d'], walls: { _: ['#eceae6', 'paint'], living: ['#8f9399', 'texture'] }, floors: { _: ['vitrified', '#e9e4dc'], bedroom: ['wood', '#9a8c7d'], kids: ['wood', '#9a8c7d'], bath: ['vitrified', '#b9b5ae'], kitchen: ['vitrified', '#b9b5ae'] }, fabric: '#8a8d90', wood: '#2b2a28', sheet: '#f1eee8', cab: '#2b2a28', top: 'quartz', appl: '#2b2b2b', door: ['flush', '#7d7f82'], win: ['sliding', '#2b2a28', 'none'], curtain: '#e9dcc6', ext: '#e8e6e1' , items: { sofa: { style: 'modern' }, bed: { style: 'upholstered', head: '#8a8d90' }, armchair: { style: 'lounge' }, tv_unit: { mount: 'floating' }, dining: { top: 'glass', chairs: 'cushion', color: '#8a8d90' }, wardrobe: { kind: 'sliding' }, coffee_table: { top: 'glass' } } },
+  indian: { name: 'Indian contemporary', desc: 'Warm teak, marble, terracotta accents', dots: ['#efe3cf', '#c4572e', '#8a5a3c', '#e8d9c0'], walls: { _: ['#efe3cf', 'paint'], living: ['#c4572e', 'texture'], pooja: ['#e6c27a', 'paint'] }, floors: { _: ['vitrified', '#c9ae8c'], living: ['marble', '#e8d9c0'], pooja: ['marble', '#f3f1ed'], bedroom: ['wood', '#a8754a'], kitchen: ['granite', '#4a4643'] }, fabric: '#c99a2e', wood: '#8a5a3c', sheet: '#e9c9a3', cab: '#8a5a3c', top: 'granite', appl: '#c9ccce', door: ['panel', '#8a5a3c'], win: ['casement', '#8a5a3c', 'decor'], curtain: '#a65a3f', ext: '#efe0c4' , items: { sofa: { style: 'wooden' }, bed: { style: 'carved' }, armchair: { style: 'accent' }, tv_unit: { mount: 'wallunit' }, dining: { top: 'wood', chairs: 'wood' }, wardrobe: { kind: 'hinged' }, coffee_table: { shape: 'trunk' }, pooja: { style: 'jaali' } } },
+  royal: { name: 'Royal heritage', desc: 'Emerald velvet, marble, walnut, brass', dots: ['#ece3d6', '#2f5a4a', '#5b3a29', '#c9a24a'], walls: { _: ['#ece3d6', 'paint'], living: ['#2f4a3f', 'paint'], bedroom: ['#e3d5c4', 'texture'] }, floors: { _: ['marble', '#f3f1ed'], bedroom: ['herringbone', '#8a5a3c'], bath: ['marble', '#2c2a2a'] }, fabric: '#2f5a4a', wood: '#5b3a29', sheet: '#efe6d6', cab: '#2f4a3f', top: 'marble', appl: '#c9ccce', door: ['panel', '#5b3a29'], win: ['french', '#5b3a29', 'none'], curtain: '#d8c7ad', ext: '#ece3d6', items: { sofa: { style: 'chesterfield' }, bed: { style: 'poster' }, armchair: { style: 'wingback', color: '#c4a27a' }, tv_unit: { mount: 'panel' }, dining: { shape: 'oval', top: 'marble', chairs: 'cushion', color: '#2f5a4a' }, wardrobe: { kind: 'mirror' }, coffee_table: { top: 'marble' }, rug: { pattern: 'border', color: '#7c2f2f' } } },
+  scandi: { name: 'Scandinavian', desc: 'Light oak, white, soft sage', dots: ['#f4f2ee', '#cfd8c4', '#c49a6c', '#c7d6e6'], walls: { _: ['#f4f2ee', 'paint'], living: ['#cfd8c4', 'paint'] }, floors: { _: ['wood', '#c9a072'], bath: ['vitrified', '#f4f4f2'], kitchen: ['vitrified', '#f4f4f2'] }, fabric: '#d8c7ad', wood: '#c49a6c', sheet: '#c7d6e6', cab: '#ece8e1', top: 'quartz', appl: '#f2f2f2', door: ['flush', '#ece8e1'], win: ['casement', '#f2f0ec', 'none'], curtain: '#e9dcc6', ext: '#f4f2ee' , items: { sofa: { style: 'modern' }, bed: { style: 'platform' }, armchair: { style: 'accent' }, tv_unit: { mount: 'floating' }, dining: { shape: 'round', top: 'wood', chairs: 'wood' }, wardrobe: { kind: 'hinged' }, coffee_table: { shape: 'round' } } },
+  minimal: { name: 'Minimal white', desc: 'All white, marble, no clutter', dots: ['#ffffff', '#f3f1ed', '#ece8e1', '#d8c7ad'], walls: { _: ['#ffffff', 'paint'] }, floors: { _: ['marble', '#f3f1ed'] }, fabric: '#d8c7ad', wood: '#ece8e1', sheet: '#f1eee8', cab: '#ece8e1', top: 'quartz', appl: '#f2f2f2', door: ['flush', '#ece8e1'], win: ['sliding', '#f2f0ec', 'none'], curtain: 'none', ext: '#ffffff' , items: { sofa: { style: 'curved' }, bed: { style: 'platform' }, armchair: { style: 'pouf' }, tv_unit: { mount: 'panel' }, dining: { top: 'marble', chairs: 'cushion', color: '#d8c7ad' }, wardrobe: { kind: 'sliding' }, coffee_table: { shape: 'nesting' } } },
+  earthy: { name: 'Earthy rustic', desc: 'Brick, Kota stone, deep green', dots: ['#e6d3b8', '#c4572e', '#2f4a3f', '#a59a85'], walls: { _: ['#e6d3b8', 'texture'], living: ['#c4572e', 'brick'] }, floors: { _: ['kota', '#a59a85'], bedroom: ['wood', '#5e3d2a'], kitchen: ['cement', '#b9b6b0'] }, fabric: '#a65a3f', wood: '#5b3a29', sheet: '#9fb79a', cab: '#2f4a3f', top: 'granite', appl: '#c9ccce', door: ['panel', '#5b3a29'], win: ['casement', '#5b3a29', 'bars'], curtain: '#9fb79a', ext: '#d9c3a6' , items: { sofa: { style: 'diwan' }, bed: { style: 'panel' }, armchair: { style: 'rocking' }, tv_unit: { mount: 'unit' }, dining: { chairs: 'bench', top: 'wood' }, wardrobe: { kind: 'hinged' }, coffee_table: { shape: 'trunk' } } },
 };
 function applyPreset(key) {
   const S = PRESETS[key]; if (!S) return false;
@@ -928,11 +1178,12 @@ function applyPreset(key) {
     if (keys.has('wood') && f.type !== 'pooja') o.wood = S.wood;
     if (f.type === 'bed') o.sheet = S.sheet;
     if (f.type === 'kitchen') { o.cab = S.cab; o.top = S.top; }
+    if (S.items?.[f.type]) Object.assign(o, S.items[f.type]);
     f.o = o;
   }
   for (const o of P.openings) {
-    if (o.type === 'door' && o.style !== 'main') { o.style = S.door[0]; o.finish = S.door[1]; }
-    if (o.type === 'window') { o.style = S.win[0]; o.frame = S.win[1]; o.grill = S.win[2]; o.curtain = S.curtain; }
+    if (o.type === 'door' && o.style !== 'main' && o.style !== 'jaali') { o.style = S.door[0]; o.finish = S.door[1]; }
+    if (o.type === 'window') { const small = ['ventilator', 'louver'].includes(o.style) || o.w < 0.75; if (!small && o.style !== S.win[0]) { o.style = S.win[0]; o.sill = undefined; o.top = undefined; } o.frame = S.win[1]; o.grill = S.win[2]; if (!small) o.curtain = S.curtain; }
   }
   return true;
 }
@@ -1012,9 +1263,9 @@ function homeSummary() {
 }
 function optionSpec() {
   return {
-    items: Object.fromEntries(Object.entries(CATALOG).map(([k, c]) => [k, Object.fromEntries(c.opts.map(d => [d.k, d.type === 'color' ? 'any #rrggbb' : d.choices.map(x => x[0])]))])),
+    items: Object.fromEntries(Object.entries(CATALOG).map(([k, c]) => [k, Object.fromEntries(c.opts.map(d => [d.k, d.type === 'color' ? 'any #rrggbb' : d.type === 'range' ? `metres ${d.min}-${d.max}` : d.choices.map(x => x[0])]))])),
     floors: Object.fromEntries(Object.entries(FLOORS).map(([k, f]) => [k, f.colors.map(c => c[0])])), wallFinishes: Object.keys(WALL_FINISHES),
-    doorStyles: DOOR_STYLES.map(x => x[0]), windowStyles: WINDOW_STYLES.map(x => x[0]), grills: GRILLS.map(x => x[0]), presets: Object.keys(PRESETS),
+    doorStyles: DOOR_STYLES.map(x => x[0]), windowStyles: WINDOW_STYLES.map(x => x[0]), grills: GRILLS.map(x => x[0]), covers: COVERS.map(x => x[0]), glass: GLASS.map(x => x[0]), presets: Object.keys(PRESETS),
   };
 }
 function chatMsg(kind, text, list) {
@@ -1043,7 +1294,7 @@ Action shapes (use exact room names and item/opening ids from HOME):
 {"op":"add","item":"sofa","room":"Living Room","place":"top|bottom|left|right|center|tl|tr|bl|br","opts":{"variant":"l","color":"#8a8d90"}}
 {"op":"edit","id":"<item id>","opts":{...},"rotateDeg":90,"moveTo":"Room name"}
 {"op":"remove","id":"<item id>"}
-{"op":"opening","id":"<opening id>","style":"main","finish":"#5b3a29","frame":"#2b2a28","grill":"bars","curtain":"#e9dcc6 or none","widthM":1.2}
+{"op":"opening","id":"<opening id>","style":"main","finish":"#5b3a29","frame":"#2b2a28","grill":"bars","curtain":"#e9dcc6 or none","cover":"curtain","glass":"clear","net":true,"widthM":1.2,"sillM":0.9,"topM":2.1}
 {"op":"openings","type":"window","style":"casement","frame":"#f2f0ec","grill":"none","curtain":"#e9dcc6"}  (all doors or all windows)
 {"op":"preset","name":"modern"}  (whole-home style; then refine with other actions)
 {"op":"exterior","color":"#e9e2d6"}
@@ -1063,7 +1314,7 @@ Rules: colours as #rrggbb; only option values listed; place items in rooms that 
 function applyActions(actions) {
   const done = [];
   const findRoom = n => { const s = String(n || '').toLowerCase().trim(); return roomsInfo.rooms.find(r => r.name.toLowerCase() === s) || roomsInfo.rooms.find(r => r.name && (r.name.toLowerCase().includes(s) || s.includes(r.name.toLowerCase()))); };
-  const cleanOpts = (type, o) => { const out = {}; for (const d of CATALOG[type].opts) { const v = o?.[d.k]; if (v == null) continue; if (d.type === 'color' && HEX.test(String(v))) out[d.k] = String(v).toLowerCase(); if (d.type === 'choice' && d.choices.some(c => String(c[0]) === String(v))) out[d.k] = String(v); } return out; };
+  const cleanOpts = (type, o) => { const out = {}; for (const d of CATALOG[type].opts) { const v = o?.[d.k]; if (v == null) continue; if (d.type === 'color' && HEX.test(String(v))) out[d.k] = String(v).toLowerCase(); if (d.type === 'range' && Number.isFinite(+v)) out[d.k] = Math.max(d.min, Math.min(d.max, +v)); if (d.type === 'choice' && d.choices.some(c => String(c[0]) === String(v))) out[d.k] = String(v); } return out; };
   for (const a of actions) {
     try {
       if (a.op === 'preset' && PRESETS[a.name]) { applyPreset(a.name); done.push(`Applied the ${PRESETS[a.name].name} style`); }
@@ -1087,10 +1338,12 @@ function applyActions(actions) {
         const list = a.op === 'opening' ? P.openings.filter(o => o.id === a.id) : P.openings.filter(o => o.type === a.type);
         for (const o of list) {
           const styles = (o.type === 'door' ? DOOR_STYLES : WINDOW_STYLES).map(x => x[0]);
-          if (styles.includes(a.style) && !(a.op === 'openings' && o.style === 'main')) o.style = a.style;
+          if (styles.includes(a.style) && !(a.op === 'openings' && (o.style === 'main' || o.style === 'jaali'))) { o.style = a.style; o.sill = undefined; o.top = undefined; }
+          if (COVERS.some(c => c[0] === a.cover)) o.cover = a.cover; if (GLASS.some(c => c[0] === a.glass)) o.glass = a.glass; if (typeof a.net === 'boolean') o.net = a.net;
+          if (+a.sillM >= 0 && +a.sillM <= 2.4 && o.type === 'window') o.sill = +(+a.sillM).toFixed(2); if (+a.topM >= 0.8 && +a.topM <= (P.wallH || 3)) o.top = +(+a.topM).toFixed(2);
           if (HEX.test(a.finish || '')) o.finish = a.finish; if (HEX.test(a.frame || '')) o.frame = a.frame;
           if (GRILLS.some(g => g[0] === a.grill)) o.grill = a.grill; if (a.curtain === 'none' || HEX.test(a.curtain || '')) o.curtain = a.curtain;
-          if (a.op === 'opening' && +a.widthM >= 0.5 && +a.widthM <= 4) o.w = +(+a.widthM).toFixed(2);
+          if (a.op === 'opening' && +a.widthM >= 0.4 && +a.widthM <= 4.5) { o.w = +(+a.widthM).toFixed(2); o.userW = true; }
         }
         if (list.length) done.push(a.op === 'opening' ? `Updated a ${list[0].type}` : `Updated all ${a.type}s`);
       } else if (a.op === 'exterior' && HEX.test(a.color || '')) { P.finishes.exterior = a.color; done.push('New outside colour'); }
@@ -1104,11 +1357,13 @@ $('#aiStop').onclick = () => aiCtl?.abort();
 $('#aiUndo').onclick = () => { if (!aiUndo) return; const o = JSON.parse(aiUndo); Object.assign(P, { walls: o.walls, openings: o.openings, labels: o.labels, furniture: o.furniture, finishes: o.finishes }); aiUndo = null; $('#aiUndo').disabled = true; roomsInfo = computeRooms(P); viewer.select(null); rebuild(); changed('ai'); renderStyles(); chatMsg('ai', 'Undone.'); };
 
 // ----- tour -----
+let tourCtl = null;
+$('#tourStop').onclick = () => tourCtl?.abort();
 $('#tourBtn').onclick = async () => {
   if (!viewer) return;
-  $('#tourBusy').hidden = false;
+  $('#tourBusy').hidden = false; $('#tourBar').style.width = '0%'; tourCtl = new AbortController();
   try {
-    const { blob, ext } = await viewer.recordTour(p => ($('#tourBar').style.width = Math.round(p * 100) + '%'));
+    const { blob, ext } = await viewer.recordTour(p => ($('#tourBar').style.width = Math.round(p * 100) + '%'), tourCtl.signal);
     $('#tourBusy').hidden = true;
     const url = URL.createObjectURL(blob);
     const m = document.createElement('div'); m.className = 'modal';
@@ -1120,7 +1375,7 @@ $('#tourBtn').onclick = async () => {
       try { await caps.downloads.save({ filename: `${safeName(P.name)}-tour.${ext}`, data: blob }); toast('Video saved.'); }
       catch (e) { if (e?.code !== 'declined') toast('The video could not be saved here.'); }
     };
-  } catch (e) { $('#tourBusy').hidden = true; toast(e?.message || 'Could not film the tour in this browser.', 4000); }
+  } catch (e) { $('#tourBusy').hidden = true; if (e?.message !== 'cancelled') toast(e?.message || 'Could not make the tour in this browser.', 4000); }
 };
 const safeName = s => (s || 'home').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').slice(0, 40) || 'home';
 
@@ -1317,3 +1572,5 @@ async function boot() {
 window.addEventListener('beforeunload', e => { if (dirty && P.walls.length) { e.preventDefault(); e.returnValue = ''; } });
 show('home');
 boot();
+// automated-test hook (only with ?g3dtest in the address)
+if (location.search.includes('g3dtest')) window.__g3d = { get P() { return P; }, get viewer() { return viewer; }, select: s => viewer.select(s), render: renderInspector };

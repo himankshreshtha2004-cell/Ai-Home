@@ -149,12 +149,22 @@ function rectsOf(cells, nx, cs, ox, oy, lab, id) {
 }
 
 // Solid parts of a wall along its (extended) length, for 3D and collisions.
+// sill and head height of a door or window (metres from the floor), with defaults for each style
+export function openingSpan(o, H = 3) {
+  if (o.type === 'door') return { sill: 0, top: Math.min(o.top ?? (o.style === 'main' || o.style === 'jaali' ? 2.25 : 2.1), H - 0.05) };
+  if (o.type !== 'window') return { sill: 0, top: Math.min(o.top ?? 2.1, H - 0.05) };
+  const st = o.style, sill = o.sill ?? (st === 'french' || st === 'full' ? 0 : st === 'bay' ? 0.45 : st === 'ventilator' ? 1.6 : st === 'louver' ? 1.4 : 0.9);
+  const top = Math.min(o.top ?? (st === 'full' ? H - 0.15 : 2.1), H - 0.05);
+  return { sill: Math.min(sill, top - 0.2), top };
+}
 export function wallPieces(w, openings, H) {
   const L = wallLen(w), ext = w.t / 2;
   const ops = openings.filter(o => o.wall === w.id).map(o => {
-    const top = o.top ?? (o.type === 'door' && o.style === 'main' ? 2.25 : 2.1);
-    const sill = o.type === 'window' ? (o.sill ?? (o.style === 'french' ? 0 : 0.9)) : 0;
-    const a = Math.max(0, o.pos - o.w / 2), b = Math.min(L, o.pos + o.w / 2);
+    const { sill, top } = openingSpan(o, H);
+    // doors found in a scanned plan are capped to a sensible width; a width the user typed is kept
+    const cap = o.type === 'door' ? (o.userW ? ({ main: 2.4, jaali: 2.4, french: 2.4, sliding: 4.0, bifold: 4.5, barn: 1.8, pocket: 1.4 })[o.style] || 1.4 : ({ main: 1.25, jaali: 1.25, french: 1.5, sliding: 2.0, bifold: 2.4, barn: 1.2 })[o.style] || 1.0) : 99;
+    const ow = Math.min(o.w, cap);
+    const a = Math.max(0, o.pos - ow / 2), b = Math.min(L, o.pos + ow / 2);
     return { a: a + ext, b: b + ext, sill, top: Math.min(top, H - 0.05), o };
   }).filter(o => o.b > o.a).sort((p, q) => p.a - q.a);
   const pieces = [];
@@ -174,6 +184,7 @@ export const FLOORS = {
   vitrified: { name: 'Vitrified tiles', rate: 95, colors: [['#e9e4dc', 'Ivory'], ['#f4f4f2', 'White'], ['#b9b5ae', 'Grey'], ['#c9ae8c', 'Beige'], ['#4a4744', 'Charcoal']] },
   marble: { name: 'Marble', rate: 260, colors: [['#f3f1ed', 'Italian white'], ['#e8d9c0', 'Botticino beige'], ['#2c2a2a', 'Nero black'], ['#d9cfc7', 'Pink Makrana']] },
   wood: { name: 'Wooden flooring', rate: 160, colors: [['#a8754a', 'Teak'], ['#c9a072', 'Oak'], ['#5e3d2a', 'Walnut'], ['#9a8c7d', 'Ash grey']] },
+  herringbone: { name: 'Herringbone / chevron wood', rate: 280, colors: [['#c8a47e', 'Natural oak'], ['#8a5a3c', 'Teak'], ['#5e3d2a', 'Walnut'], ['#c9b8a0', 'Whitewash']] },
   granite: { name: 'Granite', rate: 190, colors: [['#4a4643', 'Black galaxy'], ['#7c4a43', 'Red'], ['#9a948c', 'Grey']] },
   kota: { name: 'Kota stone', rate: 75, colors: [['#8c9a8c', 'Green'], ['#a59a85', 'Brown']] },
   terrazzo: { name: 'Terrazzo', rate: 140, colors: [['#e6e0d6', 'Classic'], ['#d9c3b3', 'Rose'], ['#c4cbc6', 'Sage']] },
@@ -188,17 +199,33 @@ export const WALL_FINISHES = {
   stone: { name: 'Stone cladding', rate: 300 },
   woodpanel: { name: 'Wood panelling', rate: 350 },
 };
-export const OPENING_PRICES = {
-  door: { flush: 12000, panel: 18000, glass: 22000, french: 35000, sliding: 30000, main: 60000 },
-  window: { sliding: 12000, casement: 15000, french: 30000, fixed: 8000 },
-  grill: 3500, curtain: 4000,
+export const CEILINGS = {
+  plain: { name: 'Plain', rate: 0 },
+  cove: { name: 'False ceiling with cove light', rate: 130 },
+  wood: { name: 'Wooden battens', rate: 380 },
+  coffered: { name: 'Coffered grid', rate: 220 },
 };
+export const OPENING_PRICES = {
+  door: { flush: 12000, panel: 18000, glass: 22000, louver: 15000, french: 35000, sliding: 30000, bifold: 40000, barn: 25000, pocket: 28000, main: 60000, jaali: 85000 },
+  window: { sliding: 12000, sliding3: 18000, casement: 15000, french: 30000, full: 45000, fixed: 8000, bay: 60000, louver: 7000, ventilator: 4000, jaali: 20000 },
+  grill: 3500, curtain: 4000, net: 1500,
+};
+// rough price of one door or window, scaled by its size
+export function openingPrice(o, H = 3) {
+  if (o.type === 'opening') return 0;
+  const st = o.style || (o.type === 'door' ? 'flush' : 'sliding'), base = OPENING_PRICES[o.type]?.[st] ?? 12000, { sill, top } = openingSpan(o, H);
+  const area = Math.max(0.3, (o.w || 1) * (top - sill)), std = o.type === 'door' ? (['main', 'jaali', 'french', 'sliding', 'bifold'].includes(st) ? 2.6 : 1.9) : (st === 'french' || st === 'full' ? 3.0 : st === 'bay' ? 2.0 : 1.44);
+  let p = base * Math.max(0.5, area / std);
+  if (o.type === 'window') { if (o.grill && o.grill !== 'none') p += OPENING_PRICES.grill * Math.max(0.6, area / 1.44); if (o.curtain && o.curtain !== 'none') p += OPENING_PRICES.curtain * (o.cover === 'sheer' ? 1.5 : 1); if (o.net) p += OPENING_PRICES.net; }
+  return Math.round(p / 100) * 100;
+}
 export function roomFinish(plan, key) {
   const f = plan.finishes, r = f.rooms?.[key] || {};
   const floor = FLOORS[r.floor] ? r.floor : (FLOORS[f.floors?.[key]] ? f.floors[key] : (FLOORS[f.floor] ? f.floor : 'vitrified'));
   return {
     floor, floorColor: r.floorColor || (!r.floor ? f.floorColor : null) || FLOORS[floor].colors[0][0],
     tile: r.tile || 0.6, wall: r.wall || f.wall, wallFinish: WALL_FINISHES[r.wallFinish] ? r.wallFinish : 'paint',
+    ceiling: CEILINGS[r.ceiling] ? r.ceiling : 'plain', ceilColor: r.ceilColor || '#f7f5f1',
   };
 }
 export const SQFT = 10.7639;
@@ -216,6 +243,11 @@ export function estimate(plan, rooms, catalog) {
     const sqft = room.perim * plan.wallH * 0.85 * SQFT, rate = r.wall?.[f.wallFinish] ?? WALL_FINISHES[f.wallFinish].rate;
     lines.push({ group: 'Walls', label: (room.name || 'Unnamed space') + ' — ' + WALL_FINISHES[f.wallFinish].name, qty: Math.round(sqft) + ' sq ft', amt: sqft * rate });
   }
+  for (const room of rooms) {
+    const f = roomFinish(plan, room.key); if (f.ceiling === 'plain') continue;
+    const sqft = room.area * SQFT;
+    lines.push({ group: 'Ceilings', label: (room.name || 'Unnamed space') + ' — ' + CEILINGS[f.ceiling].name, qty: Math.round(sqft) + ' sq ft', amt: sqft * (r.ceil?.[f.ceiling] ?? CEILINGS[f.ceiling].rate) });
+  }
   const b = bounds(plan), outer = 2 * (b.w + b.h) * plan.wallH * SQFT;
   lines.push({ group: 'Walls', label: 'Outside walls — exterior paint', qty: Math.round(outer) + ' sq ft', amt: outer * (r.exterior ?? 30) });
   const op = {};
@@ -223,16 +255,15 @@ export function estimate(plan, rooms, catalog) {
     if (o.type === 'opening') continue;
     const style = o.style || (o.type === 'door' ? 'flush' : 'sliding');
     const k = o.type + ':' + style; op[k] = op[k] || { n: 0, amt: 0, label: (o.type === 'door' ? 'Door — ' : 'Window — ') + style.replace(/^./, c => c.toUpperCase()) };
-    op[k].n++; op[k].amt += OPENING_PRICES[o.type][style] ?? 12000;
-    if (o.type === 'window' && o.grill && o.grill !== 'none') op[k].amt += OPENING_PRICES.grill;
-    if (o.type === 'window' && o.curtain && o.curtain !== 'none') op[k].amt += OPENING_PRICES.curtain;
+    op[k].n++; op[k].amt += openingPrice(o, plan.wallH || 3);
   }
   for (const v of Object.values(op)) lines.push({ group: 'Doors & windows', label: v.label, qty: v.n + ' nos', amt: v.amt });
   const items = {};
   for (const f of plan.furniture) {
     const c = catalog[f.type]; if (!c) continue;
-    const label = c.label ? c.label(f.o || {}) : c.name;
-    items[label] = items[label] || { n: 0, amt: 0 }; items[label].n++; items[label].amt += c.price(f.o || {});
+    const o = {}; for (const d of c.opts || []) { const v = f.o?.[d.k] ?? d.def; if (v != null && v !== '') o[d.k] = d.type === 'range' ? +v : v; }
+    const label = c.label ? c.label(o) : c.name;
+    items[label] = items[label] || { n: 0, amt: 0 }; items[label].n++; items[label].amt += c.price(o) || 0;
   }
   for (const [label, v] of Object.entries(items)) lines.push({ group: 'Furniture & appliances', label, qty: v.n + ' nos', amt: v.amt });
   const total = lines.reduce((s, l) => s + l.amt, 0);
@@ -357,4 +388,77 @@ export function vastuScore(list) {
   if (!scored.length) return null;
   const pts = scored.reduce((s, v) => s + (v.verdict === 'good' ? 1 : v.verdict === 'ok' ? 0.6 : 0.1), 0);
   return Math.round(pts / scored.length * 100);
+}
+
+// ---------- clean-up of detected plans ----------
+function segDist(a, b) {
+  const pd = (px, py, w) => { const p = projectOnWall(w, px, py); return p.dist; };
+  const ah = Math.abs(a.y1 - a.y2) < 0.02, bh = Math.abs(b.y1 - b.y2) < 0.02;
+  if (ah !== bh) { const H = ah ? a : b, V = ah ? b : a; const x = V.x1, y = H.y1; if (x >= Math.min(H.x1, H.x2) - 0.01 && x <= Math.max(H.x1, H.x2) + 0.01 && y >= Math.min(V.y1, V.y2) - 0.01 && y <= Math.max(V.y1, V.y2) + 0.01) return 0; }
+  return Math.min(pd(a.x1, a.y1, b), pd(a.x2, a.y2, b), pd(b.x1, b.y1, a), pd(b.x2, b.y2, a));
+}
+// Drop stray bits (text, furniture symbols) that are not connected to the main walls.
+export function removeStrays(plan) {
+  const W = plan.walls, n = W.length; if (n < 3) return 0;
+  const par = W.map((_, i) => i), find = i => par[i] === i ? i : (par[i] = find(par[i]));
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (segDist(W[i], W[j]) < Math.max(W[i].t, W[j].t) + 0.25) par[find(i)] = find(j);
+  const len = {}, bb = {};
+  W.forEach((w, i) => { const r = find(i); len[r] = (len[r] || 0) + wallLen(w); const q = bb[r] || (bb[r] = { x0: 1e9, y0: 1e9, x1: -1e9, y1: -1e9 }); q.x0 = Math.min(q.x0, w.x1, w.x2); q.x1 = Math.max(q.x1, w.x1, w.x2); q.y0 = Math.min(q.y0, w.y1, w.y2); q.y1 = Math.max(q.y1, w.y1, w.y2); });
+  const max = Math.max(...Object.values(len));
+  const stray = r => len[r] < max * 0.15 && Math.hypot(bb[r].x1 - bb[r].x0, bb[r].y1 - bb[r].y0) < 2.5;
+  const keep = W.filter((w, i) => !stray(find(i)));
+  const removed = n - keep.length;
+  if (removed) { const ids = new Set(keep.map(w => w.id)); plan.walls = keep; plan.openings = plan.openings.filter(o => ids.has(o.wall)); }
+  return removed;
+}
+// Join wall pieces on the same line across gaps (gaps become doors/windows), and run dangling ends into the next wall.
+export function closeGaps(plan, maxGap = 2.6) {
+  let fixes = 0;
+  const b = bounds(plan);
+  const isH = w => Math.abs(w.y1 - w.y2) < 0.03, isV = w => Math.abs(w.x1 - w.x2) < 0.03;
+  const flip = w => { [w.x1, w.x2] = [w.x2, w.x1]; [w.y1, w.y2] = [w.y2, w.y1]; const L = wallLen(w); for (const o of plan.openings) if (o.wall === w.id) o.pos = L - o.pos; };
+  for (const w of plan.walls) { if (isH(w)) { w.y2 = w.y1 = (w.y1 + w.y2) / 2; if (w.x1 > w.x2) flip(w); } else if (isV(w)) { w.x2 = w.x1 = (w.x1 + w.x2) / 2; if (w.y1 > w.y2) flip(w); } }
+  const outer = (horiz, c) => horiz ? Math.min(Math.abs(c - b.y0), Math.abs(c - b.y1)) < 0.35 : Math.min(Math.abs(c - b.x0), Math.abs(c - b.x1)) < 0.35;
+  for (const horiz of [true, false]) {
+    const list = plan.walls.filter(horiz ? isH : isV);
+    const lines = [];
+    for (const w of list) { const c = horiz ? w.y1 : w.x1; let L = lines.find(l => Math.abs(l.c - c) < 0.12); if (!L) lines.push(L = { c, ws: [] }); L.ws.push(w); }
+    for (const L of lines) {
+      L.ws.sort((p, q) => (horiz ? p.x1 - q.x1 : p.y1 - q.y1));
+      let A = L.ws[0];
+      for (let k = 1; k < L.ws.length; k++) {
+        const B = L.ws[k], aEnd = horiz ? A.x2 : A.y2, bStart = horiz ? B.x1 : B.y1, bEnd = horiz ? B.x2 : B.y2, g = bStart - aEnd;
+        if (g > maxGap) { A = B; continue; }
+        const aStart = horiz ? A.x1 : A.y1;
+        for (const o of plan.openings) if (o.wall === B.id) { o.wall = A.id; o.pos += bStart - aStart; }
+        if (g > 0.25) {
+          const ext = outer(horiz, L.c), type = ext ? (g >= 0.5 ? 'window' : null) : (g <= 1.25 ? 'door' : 'opening');
+          if (type) plan.openings.push({ id: uid(), wall: A.id, pos: aEnd - aStart + g / 2, w: +g.toFixed(2), type, style: type === 'door' ? 'panel' : type === 'window' ? 'sliding' : undefined });
+        }
+        if (horiz) A.x2 = Math.max(aEnd, bEnd); else A.y2 = Math.max(aEnd, bEnd);
+        A.t = Math.max(A.t, B.t); plan.walls = plan.walls.filter(w => w !== B); fixes++;
+      }
+    }
+  }
+  // dangling ends
+  const near = (x, y, self) => plan.walls.some(w => w !== self && projectOnWall(w, x, y).dist < Math.max(w.t, self.t) / 2 + 0.12);
+  for (const w of plan.walls) {
+    const horiz = isH(w), vert = isV(w); if (!horiz && !vert) continue;
+    for (const end of [1, 2]) {
+      const x = w['x' + end], y = w['y' + end]; if (near(x, y, w)) continue;
+      const dir = end === 1 ? -1 : 1; let best = null, bd = 1e9;
+      for (const p of plan.walls) {
+        if (p === w) continue;
+        if (horiz && isV(p) && y >= Math.min(p.y1, p.y2) - 0.1 && y <= Math.max(p.y1, p.y2) + 0.1) { const d = (p.x1 - x) * dir; if (d > 0 && d < 1.6 && d < bd) { bd = d; best = p; } }
+        if (vert && isH(p) && x >= Math.min(p.x1, p.x2) - 0.1 && x <= Math.max(p.x1, p.x2) + 0.1) { const d = (p.y1 - y) * dir; if (d > 0 && d < 1.6 && d < bd) { bd = d; best = p; } }
+      }
+      if (!best) continue;
+      const L0 = wallLen(w), gap = bd - best.t / 2;
+      if (end === 1) { for (const o of plan.openings) if (o.wall === w.id) o.pos += bd; }
+      if (horiz) w['x' + end] = best.x1; else w['y' + end] = best.y1;
+      if (gap > 0.6 && !outer(horiz, horiz ? w.y1 : w.x1)) { const L = wallLen(w), ow = Math.min(0.9, gap - 0.1); plan.openings.push({ id: uid(), wall: w.id, pos: end === 1 ? best.t / 2 + gap / 2 : L - best.t / 2 - gap / 2, w: +ow.toFixed(2), type: 'door', style: 'panel' }); }
+      fixes++;
+    }
+  }
+  return fixes;
 }
