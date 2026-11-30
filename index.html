@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ghar3D — plan to walkthrough</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a site architect handing you the keys — practical, warm, sure of itself.
+   IDEA: a drafting table. The plan is a sheet you correct with a red pen, then it stands up as a house.
+   PICTURE: the working tool itself — the drop zone on day one, then the plan sheet and the live 3D house.
+   COLOUR and TYPE: brick terracotta on white (concrete grey as support), Sora for headings, Inter for the rest.
+   LAYOUT: one top bar with the steps; a big stage on the left and a tool panel on the right that stacks under 900px. */
+:root{color-scheme:light dark;
+  --bg:light-dark(#ffffff,#141312);--ink:light-dark(#1c1b19,#f2eee8);--muted:light-dark(#66625b,#a9a39a);
+  --line:light-dark(#e4dfd7,#2f2d2a);--panel:light-dark(#faf8f5,#1c1b19);--soft:light-dark(#f1ede6,#262421);
+  --brick:#b4432a;--brick-ink:light-dark(#9c3620,#f08c70);--on-brick:#fff;--good:light-dark(#2f7a43,#7fd18f);--warn:light-dark(#a8531a,#f2a066);
+  --sheet:#f6f3ee;--r:12px}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip;display:flex;flex-direction:column}
+h1,h2,h3{font-family:Sora,Inter,sans-serif;line-height:1.08;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,4.4vw,52px);letter-spacing:-.02em}
+h2{font-size:22px}h3{font-size:16px}
+p{margin:0}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+.btn,button.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:999px;border:1px solid var(--line);background:var(--bg);font-weight:600;white-space:nowrap}
+.btn.primary{background:var(--brick);border-color:var(--brick);color:var(--on-brick)}
+.btn.small{min-height:36px;padding:0 12px;font-size:14px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+:focus-visible{outline:3px solid var(--brick);outline-offset:2px}
+input[type=text],input[type=number],select{min-height:44px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--bg);font-size:16px;width:100%}
+.muted{color:var(--muted)}
+.small{font-size:14px}
+[hidden]{display:none!important}
+
+/* top bar */
+.top{display:flex;align-items:center;gap:16px;padding:10px max(2vw,14px);border-bottom:1px solid var(--line);background:var(--bg);flex-wrap:wrap;position:relative;z-index:5}
+.brand{display:flex;align-items:center;gap:10px;font:700 20px Sora,sans-serif;color:var(--ink);text-decoration:none;background:none;border:0;padding:0}
+.brand svg{width:30px;height:30px}
+.steps{display:flex;gap:4px;background:var(--soft);padding:4px;border-radius:999px}
+.steps button{border:0;background:none;min-height:36px;padding:0 14px;border-radius:999px;font-weight:600;font-size:14px;color:var(--muted)}
+.steps button[aria-current=true]{background:var(--bg);color:var(--ink);box-shadow:0 1px 3px #0002}
+.steps button:disabled{opacity:.4;cursor:default}
+.proj{margin-left:auto;display:flex;gap:8px;align-items:center}
+.proj input{width:min(240px,40vw);min-height:40px}
+#saveState{font-size:13px;color:var(--muted);white-space:nowrap}
+
+main{flex:1;display:flex;flex-direction:column;min-height:0}
+.screen{flex:1;min-height:0;display:flex;flex-direction:column}
+
+/* home */
+#home{overflow-y:auto}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}
+.band.alt{background:var(--panel);border-top:1px solid var(--line)}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(20px,4vw,56px);align-items:center;max-width:1240px;margin:0 auto;width:100%}
+.hero p.lead{font-size:17px;color:var(--muted);margin:16px 0 24px;max-width:56ch}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.codeform{display:flex;gap:8px}
+.codeform input{width:150px}
+.drop{position:relative;display:grid;place-items:center;text-align:center;gap:8px;min-height:360px;border-radius:20px;border:2px dashed #c9b9a8;background:var(--sheet);color:#1c1b19;padding:28px;cursor:pointer;overflow:hidden;transition:border-color .2s,transform .2s}
+.drop:hover,.drop.over{border-color:var(--brick);transform:translateY(-2px)}
+.drop input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.drop svg{width:min(300px,70%);height:auto}
+.drop strong{font:700 20px Sora,sans-serif}
+.drop span{color:#6a645b;font-size:14px}
+.drop .btn{background:var(--brick);color:#fff;border-color:var(--brick);pointer-events:none}
+.wrap{max-width:1240px;margin:0 auto}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px;margin-top:16px}
+.card{border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--bg);text-align:left;padding:0;display:flex;flex-direction:column}
+.card img,.card .ph{width:100%;aspect-ratio:16/10;object-fit:cover;background:var(--soft);display:block}
+.card .meta{padding:10px 12px 12px}
+.card .meta strong{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card .meta span{font-size:13px;color:var(--muted)}
+.empty{border:1px dashed var(--line);border-radius:var(--r);padding:20px;color:var(--muted);font-size:15px}
+.how{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:20px}
+.how div{border-top:3px solid var(--ink);padding-top:12px}
+.how b{display:block;font-family:Sora,sans-serif;margin-bottom:4px}
+
+/* work screens */
+.work{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 360px}
+.stage{position:relative;min-height:0;overflow:hidden;background:var(--sheet)}
+#planCanvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+#viewHost{background:#dfe7ea}
+#viewHost canvas{display:block;outline:none}
+.panel{border-left:1px solid var(--line);background:var(--panel);overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:18px}
+.panel>*{flex-shrink:0}
+.panel section{display:flex;flex-direction:column;gap:10px}
+.panel h2{font-size:20px}
+.panel label.f{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--muted)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stat{display:flex;gap:18px;flex-wrap:wrap}
+.stat div{font-size:13px;color:var(--muted)}
+.stat b{display:block;font:700 24px Sora,sans-serif;color:var(--ink)}
+
+.toolbar{position:absolute;left:12px;top:12px;right:12px;display:flex;gap:6px;flex-wrap:wrap;pointer-events:none;z-index:3}
+.toolbar>*{pointer-events:auto}
+.tool{min-height:40px;min-width:40px;padding:0 12px;border-radius:10px;border:1px solid #d9d2c7;background:#fff;color:#1c1b19;font-size:14px;font-weight:600;display:inline-flex;align-items:center;gap:6px;box-shadow:0 1px 2px #0001}
+.tool[aria-pressed=true]{background:#1c1b19;color:#fff;border-color:#1c1b19}
+.tool kbd{font:500 11px Inter;opacity:.55}
+.sep{width:1px;background:#0002;margin:4px 2px}
+.hint{position:absolute;left:12px;bottom:12px;right:12px;max-width:560px;background:#1c1b19e6;color:#fff;border-radius:10px;padding:10px 14px;font-size:14px;z-index:3}
+.busy{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;background:#f6f3eef0;color:#1c1b19;z-index:6;text-align:center;padding:20px}
+.busy p{max-width:40ch}
+.spin{width:44px;height:44px;border-radius:50%;border:4px solid #e3d7c9;border-top-color:var(--brick);animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(1turn)}}
+.bar{width:260px;height:8px;border-radius:9px;background:#e3d7c9;overflow:hidden}.bar i{display:block;height:100%;background:var(--brick);width:0}
+.pop{position:absolute;z-index:7;background:#fff;color:#1c1b19;border-radius:12px;box-shadow:0 10px 30px #0003;padding:12px;width:270px;display:flex;flex-direction:column;gap:8px}
+.pop input,.pop select{background:#fff;color:#1c1b19;border-color:#d9d2c7}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid #d9d2c7;background:#faf8f5;color:#1c1b19;border-radius:999px;padding:6px 10px;font-size:13px;min-height:32px}
+
+/* design */
+.vt{right:auto}
+.place,.selbar{position:absolute;left:50%;transform:translateX(-50%);bottom:14px;background:#1c1b19ee;color:#fff;border-radius:999px;padding:6px 8px 6px 16px;display:flex;gap:8px;align-items:center;font-size:14px;z-index:3;white-space:nowrap;max-width:calc(100% - 24px)}
+.selbar .tool,.place .tool{min-height:34px}
+.walkhelp{position:absolute;right:12px;top:12px;background:#1c1b19d9;color:#fff;border-radius:10px;padding:8px 12px;font-size:13px;z-index:3;max-width:260px}
+.joy{position:absolute;left:22px;bottom:22px;width:120px;height:120px;border-radius:50%;background:#ffffff40;border:2px solid #ffffffa0;z-index:3;touch-action:none;backdrop-filter:blur(4px)}
+.joy i{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px;border-radius:50%;background:#fff;box-shadow:0 2px 8px #0004}
+.tabs{display:flex;gap:2px;overflow-x:auto;border-bottom:1px solid var(--line);margin:-20px -20px 0;padding:0 12px;background:var(--bg);position:sticky;top:-20px;z-index:2}
+.tabs button{border:0;background:none;padding:14px 8px;font-weight:600;font-size:14px;color:var(--muted);border-bottom:3px solid transparent;white-space:nowrap;min-height:48px}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--brick)}
+.items{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.item{border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:10px;text-align:left;min-height:56px}
+.item b{display:block;font-size:14px;font-weight:600}
+.item span{font-size:12px;color:var(--muted)}
+.item[aria-pressed=true]{border-color:var(--brick);box-shadow:inset 0 0 0 1px var(--brick)}
+.sw{display:flex;flex-wrap:wrap;gap:8px}
+.sw button{width:44px;height:44px;border-radius:50%;border:2px solid var(--line)}
+.sw button[aria-pressed=true]{outline:3px solid var(--brick);outline-offset:2px}
+.rooms{display:flex;flex-direction:column;gap:8px}
+.rooms .rr{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:8px;align-items:center;font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{padding:7px 4px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.total{font:700 clamp(28px,4vw,38px)/1 Sora,sans-serif}
+.v{display:grid;grid-template-columns:22px minmax(0,1fr);gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+.v .ic{font-weight:700}
+.v.good .ic{color:var(--good)}.v.avoid .ic{color:var(--warn)}.v.ok .ic,.v.none .ic{color:var(--muted)}
+.compass{display:flex;align-items:center;gap:12px}
+.compass svg{width:64px;height:64px;flex:none}
+.copyrow{display:flex;gap:8px}
+.copyrow input{font-family:ui-monospace,monospace}
+.cmts{display:flex;flex-direction:column;gap:8px}
+.cmt{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:14px}
+.cmt small{color:var(--muted);display:block}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);opacity:0;background:#1c1b19;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;z-index:50;transition:.25s;pointer-events:none;max-width:90vw}
+.toast.on{opacity:1;transform:translateX(-50%)}
+.modal{position:fixed;inset:0;background:#000a;display:grid;place-items:center;z-index:40;padding:16px}
+.modal>div{background:var(--bg);border-radius:16px;padding:18px;width:min(760px,100%);display:flex;flex-direction:column;gap:12px}
+.modal video{width:100%;border-radius:10px;background:#000}
+details summary{cursor:pointer;font-weight:600;min-height:32px}
+
+.seg{display:inline-flex;background:var(--soft);border-radius:999px;padding:4px;gap:2px;margin:0 0 18px;flex-wrap:wrap}
+.seg button{border:0;background:none;min-height:38px;padding:0 14px;border-radius:999px;font-weight:600;font-size:14px;color:var(--muted)}
+.seg button[aria-checked=true]{background:var(--bg);color:var(--ink);box-shadow:0 1px 3px #0002}
+.describe{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:24px;align-items:start}
+.describe form{display:flex;flex-direction:column;gap:10px}
+textarea{font:inherit;font-size:16px;width:100%;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--bg);color:var(--ink);resize:vertical}
+.insp{background:var(--bg);border:1px solid var(--line);border-left:4px solid var(--brick);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:12px}
+.insp h3{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.insp .price{font:600 14px Inter;color:var(--muted)}
+.opt{display:flex;flex-direction:column;gap:6px}
+.opt>span{font-size:13px;color:var(--muted)}
+.choice{display:flex;flex-wrap:wrap;gap:6px}
+.choice button{border:1px solid var(--line);background:var(--panel);border-radius:999px;min-height:36px;padding:0 12px;font-size:14px}
+.choice button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.sw.sm button{width:34px;height:34px}
+.sw input[type=color]{width:44px;height:44px;border:2px dashed var(--line);border-radius:50%;padding:0;background:none;cursor:pointer}
+.sw.sm input[type=color]{width:34px;height:34px}
+.chat{display:flex;flex-direction:column;gap:8px;max-height:46vh;overflow-y:auto}
+.msg{border-radius:12px;padding:10px 12px;font-size:14px;white-space:pre-wrap}
+.msg.me{background:var(--soft);align-self:flex-end;max-width:90%}
+.msg.ai{background:var(--bg);border:1px solid var(--line)}
+.msg ul{margin:6px 0 0;padding-left:18px;color:var(--muted);font-size:13px}
+.aiform{display:flex;flex-direction:column;gap:8px}
+.presets{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.preset{border:1px solid var(--line);background:var(--bg);border-radius:12px;padding:10px;text-align:left;display:flex;flex-direction:column;gap:6px}
+.preset .dots{display:flex;gap:4px}.preset .dots i{width:18px;height:18px;border-radius:50%;border:1px solid #0002}
+.preset b{font-size:14px}.preset span{font-size:12px;color:var(--muted)}
+.rooms .rbtn{display:flex;justify-content:space-between;gap:8px;align-items:center;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:8px 12px;min-height:44px;font-size:14px;text-align:left}
+.rooms .rbtn i{width:28px;height:18px;border-radius:4px;border:1px solid #0002;flex:none}
+.vscore{display:flex;flex-direction:column;gap:4px}.vscore b{font:700 40px/1 Sora,sans-serif}
+@media(max-width:900px){
+  .describe{grid-template-columns:minmax(0,1fr)}
+  .work{grid-template-columns:minmax(0,1fr);grid-template-rows:62vh auto}
+  .panel{border-left:0;border-top:1px solid var(--line)}
+  .screen{overflow-y:auto}
+  .hero{grid-template-columns:minmax(0,1fr)}
+  .how{grid-template-columns:minmax(0,1fr)}
+  .tabs{top:-20px}
+}
+@media(max-width:600px){
+  .walkhelp{top:auto;bottom:12px;right:12px;max-width:170px}
+  .proj{margin-left:0;width:100%}.proj input{width:100%;flex:1}
+  .drop{min-height:280px}
+  .tool kbd{display:none}
+  .items{grid-template-columns:1fr}
+}
+@media(prefers-reduced-motion:reduce){.drop,.toast{transition:none}.spin{animation-duration:3s}}
+</style>
+</head>
+<body>
+<header class="top">
+  <button class="brand" id="goHome" aria-label="Ghar3D home">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 15 16 5l12 10v12H4z" fill="#b4432a"/><path d="M4 15 16 5l12 10" fill="none" stroke="#1c1b19" stroke-width="2.2" stroke-linejoin="round"/><rect x="13" y="18" width="6" height="9" fill="#fff"/></svg>
+    Ghar3D
+  </button>
+  <nav class="steps" aria-label="Steps">
+    <button data-go="home" aria-current="true">Homes</button>
+    <button data-go="fix" disabled>1 · Fix plan</button>
+    <button data-go="design" disabled>2 · Walk &amp; design</button>
+  </nav>
+  <div class="proj" id="projBar" hidden>
+    <input type="text" id="projName" aria-label="Home name" value="My dream home">
+    <button class="btn small primary" id="saveBtn">Save</button>
+    <span id="saveState"></span>
+  </div>
+</header>
+
+<main>
+<section id="home" class="screen">
+  <div class="band">
+    <div class="hero">
+      <div>
+        <h1>Drop a floor plan. Walk through your home in 3D.</h1>
+        <p class="lead">Upload a printed plan, a CAD screenshot, or just a sketch on paper with the room sizes written on it. Ghar3D builds the house, then you choose every tile, colour, sofa, fridge, door and window, check Vastu, see the cost in rupees and share it.</p>
+        <div class="seg" role="radiogroup" aria-label="What are you uploading?">
+          <button type="button" role="radio" aria-checked="true" data-kind="plan">Printed or CAD plan</button>
+          <button type="button" role="radio" aria-checked="false" data-kind="sketch">Hand sketch on paper</button>
+        </div>
+        <div class="row">
+          <button class="btn" id="sampleBtn">Try a sample 2BHK</button>
+          <form class="codeform" id="codeForm"><input type="text" id="codeIn" placeholder="Share code" aria-label="Share code" autocomplete="off"><button class="btn">Open</button></form>
+        </div>
+      </div>
+      <label class="drop" id="drop">
+        <input type="file" id="fileIn" accept="image/png,image/jpeg,image/webp" aria-label="Upload floor plan">
+        <svg viewBox="0 0 300 190" aria-hidden="true">
+          <g fill="none" stroke="#1c1b19" stroke-width="7" stroke-linecap="square">
+            <path d="M20 20h120M170 20h110v150H20V20M150 20v60M150 110v60M20 100h80M200 20v70h80"/>
+          </g>
+          <g fill="none" stroke="#b4432a" stroke-width="2"><path d="M150 80a30 30 0 0 1 30 30"/><path d="M100 100a24 24 0 0 0 24 24"/></g>
+          <g fill="#1c1b19" font-family="Inter,sans-serif" font-size="12" font-weight="600"><text x="45" y="62">BED</text><text x="200" y="135">LIVING</text><text x="222" y="58">KITCHEN</text></g>
+        </svg>
+        <strong id="dropTitle">Drop your floor plan here</strong>
+        <span id="dropSub">JPG, PNG or WebP. For a PDF, take a screenshot of the page.</span>
+        <span class="btn">Choose a file</span>
+      </label>
+    </div>
+    <div class="how wrap">
+      <div><b>1. Upload</b><span class="muted small">Ghar3D finds walls, doors and windows, and Claude reads the room names.</span></div>
+      <div><b>2. Check</b><span class="muted small">Fix anything it missed in a few taps, and set the scale with one known wall.</span></div>
+      <div><b>3. Walk &amp; design</b><span class="muted small">Walk inside, add furniture and finishes, see a rough budget, then save and share.</span></div>
+    </div>
+  </div>
+  <div class="band alt"><div class="wrap describe">
+    <div><h2>No plan yet? Describe your home</h2><p class="muted small" style="margin-top:6px">Claude draws a layout from your words. You can change everything after.</p></div>
+    <form id="descForm"><textarea id="descIn" rows="3" maxlength="1500" aria-label="Describe your home" placeholder="e.g. 30×40 ft plot, east facing. 2BHK: living 15×12 ft, kitchen 10×8, master bedroom 14×12 with attached toilet, second bedroom 12×10, pooja room, one common toilet, small balcony."></textarea>
+    <div class="row"><button class="btn primary">Make my layout</button><span class="chips"><button type="button" class="chip" data-ex="1">1BHK flat</button><button type="button" class="chip" data-ex="2">2BHK, 30×40 plot</button><button type="button" class="chip" data-ex="3">3BHK villa</button></span></div></form>
+  </div></div>
+  <div class="band"><div class="wrap">
+    <h2>My homes</h2>
+    <p class="muted small" id="myNote" style="margin-top:6px"></p>
+    <div class="cards" id="myHomes"></div>
+  </div></div>
+  <div class="band alt"><div class="wrap">
+    <h2>Community homes</h2>
+    <p class="muted small" id="galNote" style="margin-top:6px">Homes other people chose to share. Open one to make your own copy.</p>
+    <div class="cards" id="gallery"></div>
+  </div></div>
+</section>
+
+<section id="fix" class="screen" hidden>
+  <div class="work">
+    <div class="stage" id="fixStage">
+      <canvas id="planCanvas" aria-label="Floor plan editor"></canvas>
+      <div class="toolbar" id="tools" role="toolbar" aria-label="Plan tools">
+        <button class="tool" data-tool="select" aria-pressed="true">Select <kbd>V</kbd></button>
+        <button class="tool" data-tool="wall" aria-pressed="false">Wall <kbd>W</kbd></button>
+        <button class="tool" data-tool="door" aria-pressed="false">Door <kbd>D</kbd></button>
+        <button class="tool" data-tool="window" aria-pressed="false">Window <kbd>N</kbd></button>
+        <button class="tool" data-tool="label" aria-pressed="false">Room name <kbd>L</kbd></button>
+        <button class="tool" data-tool="scale" aria-pressed="false">Set scale <kbd>S</kbd></button>
+        <span class="sep"></span>
+        <button class="tool" id="undoBtn" aria-label="Undo">Undo</button>
+        <button class="tool" id="redoBtn" aria-label="Redo">Redo</button>
+        <button class="tool" id="fitBtn">Fit</button>
+      </div>
+      <div class="hint" id="fixHint"></div>
+      <div class="pop" id="pop" hidden></div>
+      <div class="busy" id="busy" hidden><div class="spin"></div><p id="busyText"></p><button class="btn small" id="busySkip" hidden>Skip this step</button></div>
+    </div>
+    <aside class="panel" aria-label="Plan check">
+      <section>
+        <h2>Check your plan</h2>
+        <p class="muted small">Red is what Ghar3D found. Compare it with your drawing underneath and fix anything that's off. Drag empty space to move around; scroll or pinch to zoom.</p>
+        <div class="stat"><div><b id="stWalls">0</b>walls</div><div><b id="stDoors">0</b>doors &amp; windows</div><div><b id="stArea">0</b>sq ft carpet</div></div>
+      </section>
+      <section id="selEdit" hidden></section>
+      <section>
+        <h3>Scale</h3>
+        <p class="muted small" id="scaleNote"></p>
+        <button class="btn small" id="scaleBtn">Set scale from a wall I know</button>
+      </section>
+      <section>
+        <h3>Room names</h3>
+        <p class="muted small" id="aiNote">Claude can read the room names and check doors and windows from your drawing.</p>
+        <button class="btn small" id="aiBtn">Read the plan with Claude</button>
+        <button class="btn small" id="sketchBtn">Rebuild it as a hand sketch</button>
+      </section>
+      <section>
+        <h3>New walls</h3>
+        <label class="f">Thickness
+          <select id="wallT"><option value="0.115">115 mm (4.5″) inside wall</option><option value="0.15">150 mm</option><option value="0.23" selected>230 mm (9″) outer wall</option><option value="0.3">300 mm</option></select>
+        </label>
+        <label class="f">Drawing underneath <input type="range" id="imgOp" min="0" max="100" value="55"></label>
+      </section>
+      <button class="btn primary" id="buildBtn">Build my 3D home</button>
+    </aside>
+  </div>
+</section>
+
+<section id="design" class="screen" hidden>
+  <div class="work">
+    <div class="stage" id="viewHost">
+      <div class="toolbar vt" role="toolbar" aria-label="View">
+        <button class="tool" data-view="orbit" aria-pressed="true">Dollhouse</button>
+        <button class="tool" data-view="walk" aria-pressed="false">Walk</button>
+        <button class="tool" data-view="top" aria-pressed="false">Top</button>
+        <span class="sep"></span>
+        <button class="tool" id="cutBtn" aria-pressed="true">Cutaway walls</button>
+        <button class="tool" id="eveBtn" aria-pressed="false">Evening</button>
+        <button class="tool" id="tourBtn">Film a tour</button>
+        <button class="tool" id="resetBtn">Reset view</button>
+      </div>
+      <div class="walkhelp" id="walkHelp" hidden>Drag to look around. Walk with W A S D or the arrow keys, Shift to go faster. On a phone, use the joystick.</div>
+      <div class="joy" id="joy" hidden><i></i></div>
+      <div class="place" id="placeBar" hidden><span id="placeTxt"></span><button class="tool" id="placeRot">Rotate</button><button class="tool" id="placeCancel">Cancel</button></div>
+      <div class="selbar" id="selBar" hidden><span id="selTxt"></span><button class="tool" id="selRot">Rotate</button><button class="tool" id="selDel">Remove</button></div>
+      <div class="busy" id="tourBusy" hidden><div class="spin"></div><p>Filming your tour. Keep this tab open.</p><div class="bar"><i id="tourBar"></i></div></div>
+    </div>
+    <aside class="panel" aria-label="Design tools">
+      <div class="tabs" role="tablist">
+        <button role="tab" data-tab="furnish" aria-selected="true">Furnish</button>
+        <button role="tab" data-tab="ai" aria-selected="false">Ask AI</button>
+        <button role="tab" data-tab="style" aria-selected="false">Styles</button>
+        <button role="tab" data-tab="budget" aria-selected="false">Budget</button>
+        <button role="tab" data-tab="vastu" aria-selected="false">Vastu</button>
+        <button role="tab" data-tab="share" aria-selected="false">Save</button>
+      </div>
+      <section id="insp" class="insp" hidden aria-live="polite"></section>
+      <div data-pane="furnish">
+        <section>
+          <p class="muted small">Click anything in the 3D view to change it: a sofa, a floor, a wall, a door or a window. To add something, pick it below and click the floor.</p>
+          <div class="row"><button class="btn small" id="autoBtn">Furnish every room for me</button><button class="btn small" id="clearFurn">Clear furniture</button></div>
+          <div id="catalog"></div>
+        </section>
+      </div>
+      <div data-pane="ai" hidden>
+        <section>
+          <h3>Tell Claude what you want</h3>
+          <p class="muted small">Type in English or Hinglish. Claude changes the house for you, and you can undo it.</p>
+          <div class="chips" id="aiChips"></div>
+          <div class="chat" id="chat"></div>
+          <form id="aiForm" class="aiform"><textarea id="aiIn" rows="3" maxlength="800" placeholder="e.g. Living room mein grey L-shape sofa, 65 inch TV on the wall aur Italian marble floor" aria-label="Ask the AI designer"></textarea><div class="row"><button class="btn small primary" id="aiSend">Send</button><button type="button" class="btn small" id="aiUndo" disabled>Undo last AI change</button><button type="button" class="btn small" id="aiStop" hidden>Stop</button></div></form>
+        </section>
+      </div>
+      <div data-pane="style" hidden>
+        <section><h3>One-click styles</h3><p class="muted small">Sets walls, floors, furniture colours, doors and windows for the whole home. Change any single thing after by clicking it.</p><div class="presets" id="presets"></div></section>
+        <section><h3>Rooms</h3><p class="muted small">Pick a room to change its floor and walls.</p><div class="rooms" id="roomList"></div></section>
+        <section><h3>Outside walls</h3><div class="sw" id="extPaint"></div></section>
+        <section><h3>Ceiling height</h3><select id="wallH" aria-label="Ceiling height"><option value="2.75">2.75 m (9 ft)</option><option value="3" selected>3.0 m (10 ft)</option><option value="3.2">3.2 m (10.5 ft)</option><option value="3.5">3.5 m (11.5 ft)</option></select></section>
+      </div>
+      <div data-pane="budget" hidden>
+        <section>
+          <p class="muted small">Rough estimate</p>
+          <div class="total" id="budTotal">₹0</div>
+          <p class="muted small" id="budSub"></p>
+        </section>
+        <section><table id="budTable"><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Amount</th></tr></thead><tbody></tbody></table></section>
+        <details><summary>Change rates</summary><div id="rates" style="display:flex;flex-direction:column;gap:8px;margin-top:8px"></div></details>
+        <p class="muted small">For planning only. Rates are rough city averages for material and labour; get local quotes before you spend.</p>
+      </div>
+      <div data-pane="vastu" hidden>
+        <section>
+          <div class="compass"><svg viewBox="-32 -32 64 64" id="compassSvg" aria-hidden="true"></svg><div><h3>Which way is north?</h3><p class="muted small">Point the arrow the way north is on your plan.</p></div></div>
+          <input type="range" id="northIn" min="0" max="359" value="0" aria-label="North direction in degrees">
+          <div class="row"><button class="btn small" data-north="0">Up</button><button class="btn small" data-north="90">Right</button><button class="btn small" data-north="180">Down</button><button class="btn small" data-north="270">Left</button></div>
+        </section>
+        <section><div class="vscore"><b id="vScore">–</b><span class="muted small" id="vScoreTxt">Vastu score</span></div>
+          <div class="row"><button class="btn small" id="vOverlay" aria-pressed="false">Show zones on the floor</button><button class="btn small" id="vFix">Ask Claude to fix Vastu</button></div></section>
+        <section id="vastuList"></section>
+        <p class="muted small">Traditional Vastu guidance, shown only as an option. Name your rooms in step 1 so they can be checked.</p>
+      </div>
+      <div data-pane="share" hidden>
+        <section>
+          <h3>Save</h3>
+          <p class="muted small" id="cloudNote"></p>
+          <div class="row"><button class="btn small primary" id="save2">Save to my homes</button><button class="btn small" id="exportBtn">Download file</button><label class="btn small">Open file<input type="file" id="importIn" accept="application/json,.json" hidden></label></div>
+        </section>
+        <section>
+          <h3>Share with others</h3>
+          <p class="muted small" id="shareNote">Publish a copy to Community homes. Anyone who opens it gets their own copy to change.</p>
+          <button class="btn small" id="shareBtn">Share this home</button>
+          <div id="shareOut" hidden>
+            <label class="f">Share code<div class="copyrow"><input type="text" id="shareCode" readonly><button class="btn small" data-copy="shareCode">Copy</button></div></label>
+            <label class="f">Link<div class="copyrow"><input type="text" id="shareLink" readonly><button class="btn small" data-copy="shareLink">Copy</button></div></label>
+          </div>
+        </section>
+        <section id="cmtSec" hidden>
+          <h3>Comments</h3>
+          <div class="cmts" id="cmts"></div>
+          <form id="cmtForm" class="copyrow"><input type="text" id="cmtIn" placeholder="Suggest a change…" maxlength="400" aria-label="Comment"><button class="btn small">Post</button></form>
+        </section>
+      </div>
+    </aside>
+  </div>
+</section>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js"}}</script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
